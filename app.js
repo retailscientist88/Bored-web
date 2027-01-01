@@ -5,7 +5,7 @@ const MOOD = { bored: 'Bored', vent: 'Need to vent', laugh: 'Want a laugh', comp
 const AGES = ['18–24', '25–29', '30–34', '35–39', '40–44', '45–49', '50–54', '55–59', '60+'];
 const STEP = ['Interests', 'First name', 'Photo', 'Full name'];
 const OPEN = ['What made you smile today?', 'Tea or coffee, and why?', 'Two truths and a lie. You start?'];
-const NEAR = { near: 'Within about 3 km', area: 'Within about 30 km', far: 'Further away' };
+const areaName = id => (UaeMap.AREA[id] || {}).name || '';
 const SAY = {
   offline: 'No connection. Check your internet and try again.', slow_down: 'That\'s a lot at once. Wait a moment and try again.',
   invalid_credentials: 'That email and password don\'t match.', user_already_exists: 'There\'s already an account with that email. Sign in instead.', email_exists: 'There\'s already an account with that email. Sign in instead.',
@@ -20,9 +20,9 @@ const say = e => SAY[e && e.code] || (/check constraint|too long/.test(e && e.me
 let S = null;                          // the latest answer from the server
 let skew = 0;                          // server clock minus this phone's clock
 let view = 'load', chatId = null, shown = null, drawn = '';
-let msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, askPlace = false, onlyNear = false, busy = false;
+let draft = '', msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, myArea = '', picked = new Set(), mapMode = 'find', region = '', pinned = '', busy = false;
 let theme = '';
-try { theme = localStorage.getItem('halo-theme') || ''; askPlace = localStorage.getItem('halo-place') === '1'; } catch {}
+try { theme = localStorage.getItem('halo-theme') || ''; myArea = localStorage.getItem('halo-area') || ''; if (!UaeMap.AREA[myArea]) myArea = ''; } catch {}
 const now = () => Date.now() + skew;
 // Photos are fetched once per version and kept on this phone until sign-out.
 const PICS = {};
@@ -93,7 +93,8 @@ const btn = (a, t, c = '', x = '') => `<button type="button" class="btn ${c}" da
 const back = a => `<button type="button" class="back" data-a="${a}" aria-label="Back">‹</button>`;
 const field = (id, label, x = '', hint = '') => `<div class="f"><label for="${id}">${label}</label><input class="field" id="${id}" ${x}>${hint ? `<span class="s">${hint}</span>` : ''}</div>`;
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-const people = () => (S.live || []).filter(p => !onlyNear || p.near === 'near');
+const people = () => (S.live || []).filter(p => !picked.size || picked.has(p.area));
+const counts = () => (S.live || []).reduce((t, p) => { if (p.area) t[p.area] = (t[p.area] || 0) + 1; return t; }, {});
 
 function building(list, mode) {
   // mode: 0 picture only, 1 live
@@ -132,16 +133,25 @@ ${field('j-full', 'Full name', 'required maxlength="80" autocomplete="name"')}
 <p class="s">Nobody checks these against an ID, so treat other people's details as what they've told you. Whoever runs this server could technically read what's stored on it, including chats.</p>
 <p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Join Halo</button></div><button type="button" class="link" data-a="signout">Sign out</button></form>`,
   mood: () => `<form class="pad" data-f="live"><h2>How are you, ${esc(S.me.alias)}?</h2><div class="moods">${Object.keys(MOOD).map(k => `<button type="button" class="mood" data-a="mood:${k}" aria-pressed="${newMood === k}">${moodPic(k)}${MOOD[k]}</button>`).join('')}</div>
-<div class="f"><label for="l-note">A line for others to see (optional)</label><input class="field" id="l-note" maxlength="90" autocomplete="off" placeholder="On my third cup of tea"></div>
+<div class="f"><label for="l-note">A line for others to see (optional)</label><input class="field" id="l-note" value="${esc(draft)}" maxlength="90" autocomplete="off" placeholder="On my third cup of tea"></div>
 <div class="f"><span class="lab">Keep my light on for</span><div class="seg">${[30, 45, 60].map(n => `<button type="button" data-a="mins:${n}" aria-pressed="${mins === n}">${n} min</button>`).join('')}</div></div>
 ${bell()}
-<div class="row"><span class="g"><b id="lp">Show roughly how far away I am</b><br><span class="s">Uses a square about 1 km wide, never your exact spot. Erased when your light goes off.</span></span><button type="button" class="sw" role="switch" aria-checked="${askPlace}" aria-labelledby="lp" data-a="place"></button></div>
+<div class="row"><span class="g"><b>Your area</b><br><span class="s">${myArea ? esc(areaName(myArea)) + '. Others see this name while your light is on.' : 'Optional. Helps people find someone to talk to nearby.'}</span></span><button type="button" class="link" data-a="pin">${myArea ? 'Change' : 'Drop a pin'}</button></div>
 <button type="button" class="link" data-a="support" style="align-self:start">I need more support than a chat</button>
 <p class="err" id="err" role="alert"></p><div class="end"><button class="btn" ${newMood ? '' : 'disabled'}>Switch my light on</button></div></form>`,
   near: () => {
     const l = people();
-    return `<div class="pad" style="flex:none;gap:10px;padding-bottom:34px"><div class="row"><h2 class="g">${l.length ? plural(l.length, 'person is', 'people are') + ' free to talk' : 'Nobody else is on yet'}</h2><button type="button" class="link" data-a="dark">Go dark</button></div>
-<p>${l.length ? 'Tap a lit window.' : notified() ? 'You can lock your phone. We\'ll notify you when someone waves.' : 'Leave Halo open and they\'ll appear here.'} Your light is on for <b id="tm"></b>.</p>${notified() ? '' : bell()}${S.me.located ? `<div class="seg"><button type="button" data-a="only:0" aria-pressed="${!onlyNear}">Everyone</button><button type="button" data-a="only:1" aria-pressed="${onlyNear}">Within 3 km</button></div>` : ''}</div>${building(l, 1)}`;
+    return `<div class="pad" style="flex:none;gap:10px;padding-bottom:34px"><div class="row"><h2 class="g">${l.length ? plural(l.length, 'person is', 'people are') + ' free to talk' : picked.size ? 'Nobody here yet' : 'Nobody else is on yet'}</h2><button type="button" class="link" data-a="dark">Go dark</button></div>
+<p>${l.length ? 'Tap a lit window.' : picked.size ? 'Nobody in ' + (picked.size === 1 ? 'that area' : 'those areas') + ' right now. Try others, or Everyone.' : notified() ? 'You can lock your phone. We\'ll notify you when someone waves.' : 'Leave Halo open and they\'ll appear here.'} Your light is on for <b id="tm"></b>.</p>${notified() ? '' : bell()}<div class="seg"><button type="button" data-a="all" aria-pressed="${!picked.size}">Everyone</button><button type="button" data-a="find" aria-pressed="${!!picked.size}">${picked.size === 1 ? esc(areaName([...picked][0])) : picked.size ? picked.size + ' areas' : 'Find on map'}</button></div></div>${building(l, 1)}`;
+  },
+  map: () => {
+    const pin = mapMode === 'pin', n = counts(), on = pin ? new Set(pinned ? [pinned] : []) : picked, list = region ? UaeMap.REGION[region].areas : [], found = people().length;
+    return `<div class="pad"><div class="row">${back(pin ? 'go:mood' : 'go:near')}<h2 class="g">${pin ? 'Drop your pin' : 'Find people by area'}</h2></div>
+<p>${pin ? 'Pick where you\'d like to talk. It doesn\'t have to be where you live.' : 'Tap the places you\'re interested in. Numbers show who\'s free now.'}</p>
+${pin ? '<div><button type="button" class="link" data-a="locate" style="padding:0">Use my location</button><p class="s">Your phone finds the nearest area itself. Your exact position is never sent.</p></div>' : ''}
+<div class="scroller" role="group" aria-label="Part of the UAE"><button type="button" data-a="part:" aria-pressed="${!region}">All UAE</button>${Object.values(UaeMap.REGION).map(r => `<button type="button" data-a="part:${r.id}" aria-pressed="${region === r.id}">${esc(r.name)}</button>`).join('')}</div>
+<div id="map"></div>${region ? `<div class="chips" role="group" aria-label="Areas">${list.map(a => `<button type="button" data-a="area:${a.id}" aria-pressed="${on.has(a.id)}">${esc(a.name)}${n[a.id] ? ` (${n[a.id]})` : ''}</button>`).join('')}</div>` : '<p class="s">Tap a region to zoom in.</p>'}
+<div class="end">${pin ? btn('usepin', pinned ? 'Use ' + esc(areaName(pinned)) : 'Choose an area', '', pinned ? '' : 'disabled') + (myArea ? btn('nopin', 'Don\'t show an area', 'alt') : '') : btn('go:near', picked.size ? (found ? 'Show ' + plural(found, 'person', 'people') : 'Nobody there yet') : 'Show everyone') + (picked.size ? btn('all', 'Clear areas', 'alt') : '')}</div></div>`;
   },
   chats: () => {
     const live = c => c.ends_at && !c.over, g = [['Talking now', S.chats.filter(live)], ['Time\'s up', S.chats.filter(c => c.over)], ['Friends', S.chats.filter(c => c.friends && !c.ends_at)], ['Kept talking', S.chats.filter(c => !c.friends && !c.ends_at)]].filter(x => x[1].length);
@@ -166,7 +176,7 @@ let H = { invites: [], members: [], reports: [] };
 const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}"><div class="row">${back('go:welcome')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button></div></form>`;
 const invite = () => { const c = decodeURIComponent(location.hash.slice(1)); return /^[A-Za-z0-9-]{6,16}$/.test(c) ? c.toUpperCase() : ''; };
 
-const TABBED = ['near', 'mood', 'chats', 'you', 'host'];
+const TABBED = ['near', 'mood', 'map', 'chats', 'you', 'host'];
 const TAB = [['near', 'Nearby', 'M5 21V5l7-3 7 3v16zM9 8h2M13 8h2M9 12h2M13 12h2M10 21v-4h4v4'], ['chats', 'Chats', 'M4 5h16v11h-9l-5 4v-4H4z'], ['you', 'You', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 3-7 8-7s8 2 8 7z']];
 function draw() {
   const same = shown === view, v = $('#view'), top = v.scrollTop, at = same && document.activeElement && document.activeElement.dataset.a;
@@ -175,18 +185,20 @@ function draw() {
   if (note !== null) $('#l-note').value = note;
   tabs();
   if (view === 'chat' || view === 'room') { chatHead(); bubbles(); }
+  if (view === 'map') drawMap();
   if (at) { const e = [...document.querySelectorAll('[data-a]')].find(e => e.dataset.a === at); if (e) e.focus({ preventScroll: true }); } else if (!same) v.focus({ preventScroll: true });
   bar(); tick();
 }
+const drawMap = () => { const b = $('#map'); if (b) UaeMap.draw(b, { region, chosen: mapMode === 'pin' ? new Set(pinned ? [pinned] : []) : picked, counts: counts(), pin: mapMode === 'pin' }); };
 function tabs() {
   const n = S && S.chats ? S.chats.reduce((t, c) => t + (c.id === chatId && view === 'chat' ? 0 : c.unread), 0) : 0;
-  $('#tabs').innerHTML = TABBED.includes(view) ? `<nav class="tabs">${TAB.map(([k, t, d]) => `<button type="button" data-a="go:${k}" ${view === k || (k === 'near' && view === 'mood') || (k === 'you' && view === 'host') ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}${k === 'chats' && n ? ` (${n})` : ''}</button>`).join('')}</nav>` : '';
+  $('#tabs').innerHTML = TABBED.includes(view) ? `<nav class="tabs">${TAB.map(([k, t, d]) => `<button type="button" data-a="go:${k}" ${view === k || (k === 'near' && (view === 'mood' || view === 'map')) || (k === 'you' && view === 'host') ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}${k === 'chats' && n ? ` (${n})` : ''}</button>`).join('')}</nav>` : '';
   $('#brand').hidden = !TABBED.includes(view);
   const w = S && S.incoming ? S.incoming.length : 0;
   document.title = n + w ? `(${n + w}) Halo` : 'Halo';
 }
 // What a screen depends on, so a refresh redraws only when something visible changed.
-const key = () => !S || !S.member ? view : JSON.stringify(view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, S.me.located, notified()] : view === 'chats' ? S.chats : view);
+const key = () => !S || !S.member ? view : JSON.stringify(view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, [...picked], notified()] : view === 'chats' ? S.chats : view === 'map' ? [counts(), mapMode] : view);
 function bar() {
   const list = S && S.member && view !== 'load' ? S.incoming.filter(w => Date.parse(w.until) > now()) : [], id = list.map(w => w.wave).join();
   const b = $('#bar'); if (b.dataset.id === id) return; b.dataset.id = id;
@@ -288,9 +300,9 @@ function react(before) {
   } else if (view === 'room') {
     if (!S.me.live_until) { go('mood'); toast(SAY.not_live); return; }
     chatHead(); pull().catch(() => {});
-  } else if (view === 'near' && !S.me.live_until) { go('mood'); toast(SAY.not_live); return; }
+  } else if ((view === 'near' || (view === 'map' && mapMode === 'find')) && !S.me.live_until) { go('mood'); toast(SAY.not_live); return; }
   else if (view === 'mood' && S.me.live_until) { go('near'); return; }
-  else if (['near', 'chats'].includes(view) && drawn !== key()) draw();
+  else if (['near', 'chats', 'map'].includes(view) && drawn !== key()) draw();
   if (before) for (const c of S.chats) { const b = before.chats.find(x => x.id === c.id); if (b && b.over && !c.ends_at) toast(nameOf(c.other) + ' said yes too. You can keep talking.'); }
   const o = before && before.outgoing.filter(w => !S.outgoing.some(x => x.wave === w.wave) && Date.parse(w.until) <= now() + 1500 && !S.chats.some(c => c.other.id === w.to && !c.over))[0];
   if (o) toast(`Your wave to ${o.alias} faded.`);
@@ -316,7 +328,7 @@ setInterval(() => {
 }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Server.signedIn) { lastSync = Date.now(); sync().catch(() => {}); } });
 addEventListener('online', () => Server.signedIn && sync().catch(() => {}));
-addEventListener('resize', () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; });
+addEventListener('resize', () => { if (view === 'map') drawMap(); const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; });
 Server.onPing = () => { lastSync = Date.now(); sync().catch(() => {}); };
 Server.onOut = () => { S = null; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
 
@@ -334,14 +346,25 @@ const A = {
   retry: () => start(),
   pick(id, v) { $('#' + id).value = v; document.querySelectorAll(`[data-a^="pick:${id}:"]`).forEach(b => { const on = b.dataset.a.endsWith(':' + v); b.setAttribute('aria-checked', on); b.setAttribute('aria-pressed', on); }); },
   mood(k) { newMood = k; draw(); }, mins(n) { mins = +n; draw(); },
-  place() { askPlace = !askPlace; try { localStorage.setItem('halo-place', askPlace ? '1' : ''); } catch {} draw(); },
   async bell() { if (busy) return; if (notified()) { await notifyOff(); await sync().catch(() => {}); draw(); toast('Notifications are off.'); } else await notifyOn(); },
   nohelp: () => sheet(`<h2>${CAN ? 'Notifications are blocked' : 'One step first'}</h2>${CAN ? '<p>Your phone is blocking notifications for Halo. Turn them on in your phone\'s settings, under Halo or your browser, then try again.</p>' : IOS && !HOMED ? '<p>iPhones allow notifications only for apps on the Home Screen.</p><p>In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open Halo from its new icon, sign in again, and switch this on there.</p><p class="s">Needs iOS 16.4 or later.</p>' : '<p>This browser doesn\'t support notifications. On Android, try Chrome. On iPhone, update to iOS 16.4 or later.</p>'}${btn('close', 'OK')}`),
-  only(v) { onlyNear = v === '1'; draw(); },
+  all() { picked.clear(); if (view === 'near') draw(); else go('near'); },
+  find() { mapMode = 'find'; region = picked.size ? UaeMap.AREA[[...picked][0]].region : region || (myArea ? UaeMap.AREA[myArea].region : ''); go('map'); },
+  pin() { mapMode = 'pin'; pinned = myArea; region = myArea ? UaeMap.AREA[myArea].region : ''; const n = $('#l-note'); draft = n ? n.value : ''; go('map'); },
+  part(r) { region = r; draw(); },
+  area(id) { if (mapMode === 'pin') pinned = id; else if (!picked.delete(id)) picked.add(id); draw(); },
+  usepin() { myArea = pinned; try { localStorage.setItem('halo-area', myArea); } catch {} go('mood'); },
+  nopin() { myArea = ''; try { localStorage.removeItem('halo-area'); } catch {} go('mood'); },
+  async locate() {
+    const at = await PLACE(); if (view !== 'map') return;
+    const a = at && UaeMap.nearest(at.latitude, at.longitude);
+    if (!a) return toast(at ? 'You don\'t seem to be near any area on this map. Pick one yourself.' : 'Your phone didn\'t share a location. Pick an area yourself.');
+    pinned = a.id; region = a.region; draw();
+  },
   dark: () => act('go_dark', {}, () => toast('Your light is off. Nobody can see you.')),
   peek(id) {
     const p = S.live.find(x => x.id === id); if (!p) return; const out = S.outgoing.find(w => w.to === id);
-    sheet(`<div class="big">${pane(1)}</div><h2>${esc(p.alias)}</h2><p>${esc(p.gender)}, ${esc(p.age)}${p.near ? '<br>' + NEAR[p.near] : ''}</p>${p.away ? '<p class="s">Not in Halo right now. They\'ll get a notification if you wave.</p>' : ''}${p.note ? `<p style="font-size:19px">“${esc(p.note)}”</p>` : ''}<p class="s">${p.mood === S.me.mood ? 'Same mood as you: ' : 'Mood: '}${MOOD[p.mood]}. Details are what they've told Halo.</p>${out ? btn('waiting:' + id, 'Waiting for an answer') : btn('wave:' + id, 'Wave at ' + esc(p.alias))}${btn('close', 'Not now', 'alt')}`);
+    sheet(`<div class="big">${pane(1)}</div><h2>${esc(p.alias)}</h2><p>${esc(p.gender)}, ${esc(p.age)}${areaName(p.area) ? '<br>' + esc(areaName(p.area)) : ''}</p>${p.away ? '<p class="s">Not in Halo right now. They\'ll get a notification if you wave.</p>' : ''}${p.note ? `<p style="font-size:19px">“${esc(p.note)}”</p>` : ''}<p class="s">${p.mood === S.me.mood ? 'Same mood as you: ' : 'Mood: '}${MOOD[p.mood]}. Details are what they've told Halo.</p>${out ? btn('waiting:' + id, 'Waiting for an answer') : btn('wave:' + id, 'Wave at ' + esc(p.alias))}${btn('close', 'Not now', 'alt')}`);
   },
   wave: id => act('wave', { p_to: id }, () => { if (S.outgoing.some(w => w.to === id)) A.waiting(id); }),
   waiting(id) { const w = S.outgoing.find(x => x.to === id); if (!w) return close(); sheet(`<div id="ws" data-to="${esc(id)}" class="big">${pane(1)}</div><h2>Waving at ${esc(w.alias)}</h2><p>The chat opens if they wave back.${notified() ? ' You can lock your phone, and we\'ll tell you.' : ''} If not, your wave fades in <b id="wt"></b>.</p>${btn('close', 'Keep looking around')}${btn('unwave:' + esc(w.wave), 'Cancel wave', 'alt')}`); tick(); },
@@ -401,11 +424,9 @@ const F = {
     await sync();
   },
   async live() {
-    if (!newMood) return; const at = askPlace ? await PLACE() : null;
-    // Rounded here too, so the exact position never leaves the phone.
-    const r = v => Math.round(v * 100) / 100;
-    await Server.call('go_live', { p_mood: newMood, p_minutes: mins, p_note: $('#l-note').value, p_lat: at ? r(at.latitude) : null, p_lon: at ? r(at.longitude) : null });
-    onlyNear = false; await (running || null); await sync(); if (askPlace && !at) toast('You\'re live, without a location. Your phone didn\'t share one.');
+    if (!newMood) return;
+    await Server.call('go_live', { p_mood: newMood, p_minutes: mins, p_note: $('#l-note').value, p_area: myArea || null });
+    draft = ''; picked.clear(); await (running || null); await sync();
   },
   async me() { await Server.call('update_me', save()); await sync(); draw(); toast('Saved.'); }
 };
@@ -426,7 +447,7 @@ document.addEventListener('change', async e => {
     act('set_photo', { p_photo: d }, () => { PICS[S.me.photo_v] = d; const e = $('#pho'); if (e) e.outerHTML = `<img class="pho" id="pho" src="${d}" alt="Your photo">`; toast('Photo saved.'); });
   } catch { toast('That picture couldn\'t be opened. Try another.'); } finally { URL.revokeObjectURL(u); }
 });
-document.addEventListener('click', e => { if (e.target.id === 'sheet') return close(); const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
+document.addEventListener('click', e => { if (e.target.id === 'sheet') return close(); const m = e.target.closest('#map'); if (m && m.pick) { const b = m.getBoundingClientRect(), p = m.pick(e.clientX - b.left, e.clientY - b.top); if (p.region) A.part(p.region); else if (p.area) A.area(p.area); return; } const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
 document.addEventListener('keydown', e => {
   if ($('#sheet').hidden) return; if (e.key === 'Escape') return close(); if (e.key !== 'Tab') return;
   const f = [...document.querySelectorAll('.sh button:not(:disabled),.sh a')], d = document.activeElement;
