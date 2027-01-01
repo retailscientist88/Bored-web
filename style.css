@@ -101,7 +101,7 @@ textarea.field{min-height:84px;resize:none;border-radius:20px}
 #bar .row b{font-size:17px}#bar button{border-radius:22px;padding:0 16px;font-weight:700}#bar .y{background:var(--lit);color:#17132b}#bar .n{background:#ffffff26;color:#fff}
 .m.wait{opacity:.6}.m .who{font-size:13px;font-weight:700;color:var(--act)}
 .pill{background:var(--pri);color:#fff;border-radius:14px;min-width:26px;text-align:center;padding:1px 8px;font-weight:700;font-size:14px}
-.link.bad{color:var(--red)}.check{display:flex;gap:12px;align-items:flex-start}.check input{width:24px;height:24px;flex:none;accent-color:#4a3aff}
+.saving .back,.saving .btn,.saving .link{opacity:.45}.link:disabled{opacity:.55;text-decoration:none}.link.bad{color:var(--red)}.check{display:flex;gap:12px;align-items:flex-start}.check input{width:24px;height:24px;flex:none;accent-color:#4a3aff}
 .code{font-size:22px;font-weight:800;letter-spacing:.06em}.pho{width:88px;height:88px;border-radius:20px;object-fit:cover;flex:none}
 .empty{padding:0 20px 20px}.w{min-height:0}
 

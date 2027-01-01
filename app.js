@@ -13,6 +13,8 @@ const SAY = {
   invalid_credentials: 'That email and password don\'t match.', user_already_exists: 'There\'s already an account with that email. Sign in instead.', email_exists: 'There\'s already an account with that email. Sign in instead.',
   weak_password: 'Choose a longer password, at least 8 characters.', validation_failed: 'Check the email address.', email_address_invalid: 'Check the email address.',
   confirm_on: 'The host needs to turn off email confirmation on the server.', signup_disabled: 'New accounts are switched off on the server.', over_request_rate_limit: 'Too many tries. Wait a few minutes.',
+  otp_expired: 'That code is wrong or has expired. Check the newest email, or send a new code.', same_password: 'That\'s already your password. Choose a different one.',
+  no_answer: 'Halo got no answer, so your password may or may not have changed. Try again with the same new password.', unfinished: 'Some earlier changes weren\'t finished. Use one of the new passwords you tried before.', no_key: 'Halo couldn\'t move your chat key, so your password hasn\'t changed. Sign out, sign in again and retry.',
   bad_code: 'Halo isn\'t taking new people right now.', alias_taken: 'Someone already uses that alias. Try another.',
   adults_only: 'Halo is for people 18 and over.', not_available: 'They\'ve just become unavailable.', wave_gone: 'That wave has faded.', chat_over: 'Time\'s up for this chat.',
   no_chat: 'This chat has ended.', not_live: 'Your light has gone off.', not_revealed: 'You both need to share all four details first.', need_photo: 'Add a photo first, under You.',
@@ -23,7 +25,10 @@ const say = e => SAY[e && e.code] || (/check constraint|too long/.test(e && e.me
 let S = null;                          // the latest answer from the server
 let skew = 0;                          // server clock minus this phone's clock
 let view = 'load', chatId = null, shown = null, drawn = '';
-let draft = '', msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, myArea = '', picked = new Set(), mapMode = 'find', region = '', pinned = '', busy = false, idv = null, form = {}, locked = false, bio = false, offer = false, away = 0;
+let draft = '', msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, myArea = '', picked = new Set(), mapMode = 'find', region = '', pinned = '', busy = false, idv = null, form = {}, locked = false, bio = false, offer = 0, away = 0;
+// Who is resetting, where the last code went and when, whether a fingerprint was just given, until when fingerprint unlock may be turned on, and whether a password is being saved.
+let resetTo = '', sentTo = '', sentAt = 0, proven = false, lockUntil = 0, saving = false;
+const MAIL = () => !!window.HALO.mail;
 let theme = '';
 try { theme = localStorage.getItem('halo-theme') || ''; myArea = localStorage.getItem('halo-area') || ''; if (!UaeMap.AREA[myArea]) myArea = ''; } catch {}
 const now = () => Date.now() + skew;
@@ -122,8 +127,17 @@ const V = {
   offline: () => `<div class="pad"><h2>Can't reach Halo</h2><p>Check your internet connection.</p>${btn('retry', 'Try again')}</div>`,
   removed: () => `<div class="pad"><h2>You no longer have access</h2><p>This account was removed from Halo.</p>${btn('signout', 'Sign out', 'alt')}</div>`,
   welcome: () => `<div class="pad" style="flex:none;padding-bottom:26px">${LOGO}<h2 class="lead">Find someone who's free to talk right now</h2><p>Halo connects people who are free at the same moment. Stay anonymous for as long as you like.</p>${btn('go:signup', 'Sign up')}${btn('go:signin', 'Sign in', 'alt')}</div>${building([1, 2, 3], 0)}`,
-  signup: () => account('signup', 'Create your account', 'Sign up', 'new-password', 'At least 8 characters. Halo can\'t email you a reset, so save it somewhere safe.'),
-  signin: () => account('signin', 'Welcome back', 'Sign in', 'current-password', 'Halo can\'t email you a reset yet.'),
+  signup: () => account('signup', 'Create your account', 'Sign up', 'new-password', MAIL() ? 'At least 8 characters.' : 'At least 8 characters. Halo can\'t email you a reset yet, so save it somewhere safe.'),
+  signin: () => account('signin', 'Welcome back', 'Sign in', 'current-password', MAIL() ? '' : 'Halo can\'t email you a reset yet, so keep your password somewhere safe.'),
+  forgot: () => `<form class="pad" data-f="forgot"><div class="row">${back('go:signin')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>Reset your password</h2><p>We'll email you a code.</p>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}<div class="card"><h3>Older messages may not open</h3><p class="s">Halo can't read your encrypted messages, so it can't recover them after a reset. Still signed in on a phone with fingerprint or face unlock? Try Change password there first, under You. If it doesn't ask for your current password, you'll keep them.</p></div><p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Send me a code</button>${btn('havecode', 'I already have a code', 'alt')}</div></form>`,
+  reset: () => `<form class="pad" data-f="reset"><div class="row">${back('go:forgot')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>Check your email</h2><p id="sent" style="overflow-wrap:anywhere">${sentLine()}</p>
+${field('r-code', 'Code', 'required inputmode="numeric" autocomplete="one-time-code"')}<button type="button" class="link" id="again" data-a="again" style="justify-self:start;align-self:start;padding:0"></button>
+${field('r-pass', 'New password', 'type="password" required minlength="8" autocomplete="new-password"', 'At least 8 characters. After this, older messages may not open.')}
+<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Save and sign in</button></div></form>`,
+  password: () => `<form class="pad" data-f="password"><div class="row">${back('go:you')}<h2 class="g">Change password</h2></div><p>You'll keep your messages. Other phones will need the new password to sign in again.</p>
+${proven ? '' : field('p-old', 'Current password', 'type="password" required autocomplete="current-password"', Lock.on(S.me.id) ? 'Needed this time so your older messages stay readable.' : '')}${field('p-new', 'New password', 'type="password" required minlength="8" autocomplete="new-password"', 'At least 8 characters.')}
+<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Save new password</button></div></form>`,
+  addlock: () => `<form class="pad" data-f="addlock"><div class="row">${back('go:you')}<h2 class="g">Fingerprint or face unlock</h2></div><p>Type your password first, so nobody else can turn this on.</p>${field('p-old', 'Current password', 'type="password" required autocomplete="current-password"')}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Continue</button></div></form>`,
   join: () => `<form class="pad" data-f="join"><img src="icons/mark.svg" alt="" style="width:64px"><h2>Set up your window</h2><p>Others first see only your alias, gender and age range.</p>
 ${field('j-alias', 'Alias', 'required minlength="2" maxlength="14" autocomplete="off"', 'Don\'t use your real name.')}
 ${idv ? details(idv) + '<button type="button" class="link" data-a="idcheck" style="align-self:start">Scan again</button>' : `<div class="card" style="display:grid;gap:12px"><div><h3>Check your ID</h3><p class="s">${S.need_id ? 'Halo takes your name, gender and age range from your national ID.' : 'Scan your national ID to fill in your name, gender and age range. Your host will need everyone to do this soon.'} The pictures never leave your phone.</p></div>${btn('idcheck', 'Scan my ID')}</div>`}
@@ -169,20 +183,21 @@ ${field('m-int', 'Interests', `required maxlength="120" value="${esc(S.me.intere
 <div class="row"><span class="g"><b id="ls">Same gender only</b><br><span class="s">Hides you and them from each other. ${S.need_id ? 'Uses the gender on people\'s IDs.' : 'Uses the gender people chose, which may not be checked.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${S.me.same_only}" aria-labelledby="ls" data-a="same"></button></div>
 <p class="err" id="err" role="alert"></p><button class="btn">Save</button>
 ${bio ? `<div class="row"><span class="g"><b id="lk">Fingerprint or face unlock</b><br><span class="s">${Lock.on(S.me.id) ? 'Halo locks when you leave it for 5 minutes.' : 'Skip typing your password on this phone.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${Lock.on(S.me.id)}" aria-labelledby="lk" data-a="bio"></button></div>` : ''}<span class="lab">Appearance</span><div class="seg">${[['', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button type="button" data-a="theme:${k}" aria-pressed="${theme === k}">${t}</button>`).join('')}</div>
-${S.me.host ? btn('host', 'Members', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${Lock.on(S.me.id) ? btn('lock', 'Lock Halo', 'alt') : ''}${btn(Lock.on(S.me.id) ? 'asksignout' : 'signout', 'Sign out', 'alt')}<button type="button" class="link bad" data-a="askdelete">Delete my account</button></form>`,
+${S.me.host ? btn('host', 'Members', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${btn('changepass', 'Change password', 'alt')}${Lock.on(S.me.id) ? btn('lock', 'Lock Halo', 'alt') : ''}${btn(Lock.on(S.me.id) ? 'asksignout' : 'signout', 'Sign out', 'alt')}<button type="button" class="link bad" data-a="askdelete">Delete my account</button></form>`,
   host: () => `<div class="pad">${back('go:you')}<h2>Members</h2>
 ${H.reports.length ? `<h3>Reports</h3><div class="card list">${H.reports.map(r => `<div><b>${esc(r.who)}</b><p>${esc(r.reason)}</p>${r.recent.length ? '<p class="s">Sent from the reporter\'s phone:</p>' : ''}${r.recent.map(m => `<p class="s">${m.them ? esc(r.who) : 'Reporter'}: ${esc(m.body)}</p>`).join('')}${r.who_id ? `<button type="button" class="link bad" data-a="askremove:${esc(r.who_id)}:${esc(r.who)}">Remove ${esc(r.who)}</button>` : '<span class="s">They\'ve deleted their account.</span>'}<button type="button" class="link" data-a="closereport:${r.id}">Close report</button></div>`).join('')}</div>` : ''}
 <div class="row"><span class="g"><b id="li">Require the ID check</b><br><span class="s">${S.me.checked ? 'Nobody can join, switch their light on or wave until they pass.' : 'Pass it yourself first, under You. This then switches on by itself.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${!!H.need_id}" aria-labelledby="li" data-a="needid"></button></div>
 <h3>${plural(H.members.filter(m => !m.removed).length, 'member', 'members')}</h3><div class="card list">${H.members.map(m => `<div class="row"><span class="g"><b>${esc(m.alias)}</b><br><span class="s">${m.host ? 'Host' : m.removed ? 'Removed' : 'Joined ' + new Date(m.joined).toLocaleDateString()}${m.removed ? '' : m.checked ? '. ID checked' : '. ID not checked'}</span></span>${m.host || m.removed ? '' : `<button type="button" class="link bad" data-a="askremove:${esc(m.id)}:${esc(m.alias)}">Remove</button>`}</div>`).join('')}</div></div>`
 };
 let H = { members: [], reports: [] };
-const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}"><div class="row">${back('go:welcome')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button><p style="text-align:center">${f === 'signup' ? 'Already have an account? <button type="button" class="link" data-a="go:signin">Sign in</button>' : 'New to Halo? <button type="button" class="link" data-a="go:signup">Sign up</button>'}</p></div></form>`;
+const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}"><div class="row">${back('go:welcome')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"', f === 'signup' && MAIL() ? 'Use one you can open. If you forget your password, we\'ll send a code there.' : '')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}${f === 'signin' && MAIL() ? '<button type="button" class="link" data-a="go:forgot" style="align-self:start;padding:0">Forgot your password?</button>' : ''}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button><p style="text-align:center">${f === 'signup' ? 'Already have an account? <button type="button" class="link" data-a="go:signin">Sign in</button>' : 'New to Halo? <button type="button" class="link" data-a="go:signup">Sign up</button>'}</p></div></form>`;
 // Links made before sign-up opened, and the one that makes a host, still carry a code.
 const invite = () => { let c = ''; try { c = decodeURIComponent(location.hash.slice(1)); } catch {} return /^[A-Za-z0-9-]{6,16}$/.test(c) ? c.toUpperCase() : ''; };
 
-const TABBED = ['near', 'mood', 'map', 'chats', 'you', 'host'];
+const TABBED = ['near', 'mood', 'map', 'chats', 'you', 'host', 'password', 'addlock'];
 const TAB = [['near', 'Nearby', 'M5 21V5l7-3 7 3v16zM9 8h2M13 8h2M9 12h2M13 12h2M10 21v-4h4v4'], ['chats', 'Chats', 'M4 5h16v11h-9l-5 4v-4H4z'], ['you', 'You', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 3-7 8-7s8 2 8 7z']];
 function draw() {
+  if (view !== 'reset') Server.dropReset(); if (view !== 'password') proven = false;
   const same = shown === view, v = $('#view'), top = v.scrollTop, at = same && document.activeElement && document.activeElement.dataset.a;
   const note = same && $('#l-note') ? $('#l-note').value : null;
   v.innerHTML = V[view](); v.scrollTop = same ? top : 0; shown = view; drawn = key();
@@ -196,7 +211,7 @@ function draw() {
 const drawMap = () => { const b = $('#map'); if (b) UaeMap.draw(b, { region, chosen: mapMode === 'pin' ? new Set(pinned ? [pinned] : []) : picked, counts: counts(), pin: mapMode === 'pin' }); };
 function tabs() {
   const n = S && S.chats ? S.chats.reduce((t, c) => t + (c.id === chatId && view === 'chat' ? 0 : c.unread), 0) : 0;
-  $('#tabs').innerHTML = TABBED.includes(view) ? `<nav class="tabs">${TAB.map(([k, t, d]) => `<button type="button" data-a="go:${k}" ${view === k || (k === 'near' && (view === 'mood' || view === 'map')) || (k === 'you' && view === 'host') ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}${k === 'chats' && n ? ` (${n})` : ''}</button>`).join('')}</nav>` : '';
+  $('#tabs').innerHTML = TABBED.includes(view) ? `<nav class="tabs">${TAB.map(([k, t, d]) => `<button type="button" data-a="go:${k}" ${view === k || (k === 'near' && (view === 'mood' || view === 'map')) || (k === 'you' && ['host', 'password', 'addlock'].includes(view)) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}${k === 'chats' && n ? ` (${n})` : ''}</button>`).join('')}</nav>` : '';
   $('#brand').hidden = !TABBED.includes(view);
   const w = S && S.incoming ? S.incoming.length : 0;
   document.title = n + w ? `(${n + w}) Halo` : 'Halo';
@@ -213,9 +228,9 @@ let toastTimer;
 function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 4200); }
 let last;
 function sheet(h) { if ($('#sheet').hidden) last = document.activeElement; $('#view').inert = $('#tabs').inert = true; $('#sheet').innerHTML = `<div class="sh" role="dialog" aria-modal="true" tabindex="-1">${h}</div>`; $('#sheet').hidden = false; $('.sh').focus({ preventScroll: true }); guard(); }
-function close() { if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; guard(); if (last && last.isConnected) last.focus({ preventScroll: true }); }
+function close() { lockUntil = 0; if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; guard(); if (last && last.isConnected) last.focus({ preventScroll: true }); }
 function go(v) {
-  const mail = ['signin', 'signup'].includes(v) && $('#a-email') ? $('#a-email').value : ''; close(); if (S && S.member && v === 'near' && !S.me.live_until) v = 'mood'; if (v !== 'chat' && v !== 'over') chatId = null; view = v; draw();
+  const mail = !['signin', 'signup', 'forgot'].includes(v) ? '' : $('#a-email') ? $('#a-email').value : view === 'reset' ? resetTo : ''; close(); if (S && S.member && v === 'near' && !S.me.live_until) v = 'mood'; if (v !== 'chat' && v !== 'over') chatId = null; view = v; draw();
   if (mail) $('#a-email').value = mail;
 }
 
@@ -243,7 +258,7 @@ function bubbles() {
   // Messages from before encryption stay above the label, and anything unlocked after it is called out.
   const first = view === 'chat' ? msgs.findIndex(m => m.sealed || m.kind === 'lost') : -2, old = view === 'chat' && msgs.some((m, i) => m.kind === 'text' && !m.sealed && (first < 0 || i < first));
   const label = `<div class="m sys">🔒 ${old ? 'From here on, messages are' : 'Messages are'} end-to-end encrypted. Only the two of you can read them.</div>`;
-  b.innerHTML = (view === 'chat' ? old ? '<div class="m sys">These first messages were sent before encryption.</div>' : label : '') + (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map((m, i) => (old && i === first ? label : '') + (m.kind === 'lost' ? '<div class="m sys">This message can\'t be opened. One of you has changed your password since.</div>' : m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(clean(m.body))}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}${view === 'chat' && first >= 0 && i > first && !m.sealed ? '<div class="m warn"><b>This message wasn\'t encrypted</b>Don\'t rely on it being private.</div>' : ''}`)).join('') + (old && first < 0 ? label : '') + pending.map(p => `<div class="m me wait">${esc(clean(p))}</div>`).join('');
+  b.innerHTML = (view === 'chat' ? old ? '<div class="m sys">These first messages were sent before encryption.</div>' : label : '') + (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map((m, i) => (old && i === first ? label : '') + (m.kind === 'lost' ? '<div class="m sys">This message can\'t be opened. One of you has reset your password since.</div>' : m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(clean(m.body))}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}${view === 'chat' && first >= 0 && i > first && !m.sealed ? '<div class="m warn"><b>This message wasn\'t encrypted</b>Don\'t rely on it being private.</div>' : ''}`)).join('') + (old && first < 0 ? label : '') + pending.map(p => `<div class="m me wait">${esc(clean(p))}</div>`).join('');
   if (low) b.scrollTop = b.scrollHeight;
   $('#ops').innerHTML = view === 'room' || msgs.some(m => m.mine && m.kind === 'text') || pending.length ? '' : OPEN.map((o, i) => `<button type="button" data-a="open:${i}">${o}</button>`).join('');
 }
@@ -307,13 +322,15 @@ function sync() {
   })().finally(() => { running = null; });
   return running;
 }
+// Shown only when the password was typed a moment ago. Once it's closed or a few minutes old, the password is needed again.
+function offerLock() { sheet(`<h2>Skip the password next time?</h2><p>Unlock Halo with your fingerprint, face or screen lock. Your phone does the checking, and your password is never saved.</p>${btn('bio', 'Turn it on')}${btn('close', 'Not now', 'alt')}`); lockUntil = Date.now() + 3e5; }
 function react(before) {
   if (!prepared) prepared = prepare();
   const fresh = S.chats.find(c => c.ends_at && !c.over && before && !before.chats.some(b => b.id === c.id));
-  if (['load', 'offline', 'join', 'removed', 'welcome', 'signin', 'signup'].includes(view)) {
+  if (['load', 'offline', 'join', 'removed', 'welcome', 'signin', 'signup', 'forgot', 'reset'].includes(view)) {
     go(S.me.live_until ? 'near' : 'mood');
-    if (offer && bio && !Lock.on(S.me.id)) sheet(`<h2>Skip the password next time?</h2><p>Unlock Halo with your fingerprint, face or screen lock. Your phone does the checking, and your password is never saved.</p>${btn('bio', 'Turn it on')}${btn('close', 'Not now', 'alt')}`);
-    offer = false; return;
+    if (Date.now() - offer < 3e5 && bio && !Lock.on(S.me.id)) offerLock();
+    offer = 0; return;
   }
   if (fresh && view !== 'chat') { openChat(fresh.id); toast(fresh.other.alias + ' is here. Say hello.'); return; }
   if (fresh) toast(fresh.other.alias + ' started a chat with you.');
@@ -336,7 +353,12 @@ function react(before) {
   tabs(); bar();
 }
 function oops(e) { if (e.code === 'signed_out') return; if (['no_chat', 'chat_over', 'not_live', 'not_member'].includes(e.code)) sync().catch(() => {}); toast(say(e)); }
+const wait = () => sentTo === resetTo ? Math.ceil((sentAt + 60000 - Date.now()) / 1000) : 0;
+const sentLine = () => (sentTo === resetTo ? `If <b>${esc(resetTo)}</b> has a Halo account, we've sent it a code.` : `Type the newest code sent to <b>${esc(resetTo)}</b>.`) + ' Check your spam folder too. If nothing arrives in a few minutes, try again in an hour.';
+const sendCode = async () => { const to = resetTo; await Server.sendReset(to); sentTo = to; sentAt = Date.now(); };
+const checkOld = p => Server.checkPassword(p).catch(e => { throw e.code === 'invalid_credentials' ? { text: 'That isn\'t your current password. If an earlier change was cut off, try the new one.' } : e; });
 function tick() {
+  const g = $('#again'); if (g) { const n = wait(); g.disabled = n > 0; g.textContent = n > 0 ? `Send a new code in ${n}s` : 'Send a new code'; }
   if (!S || !S.member) return;
   const t = $('#tm');
   if (view === 'near' && t) { t.textContent = clock(S.me.live_until); if (Date.parse(S.me.live_until) <= now()) sync().catch(() => {}); }
@@ -358,7 +380,7 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('online', () => Server.signedIn && sync().catch(() => {}));
 addEventListener('resize', () => { if (view === 'map') drawMap(); const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; });
 Server.onPing = () => { lastSync = Date.now(); sync().catch(() => {}); };
-Server.onOut = () => { S = null; busy = false; locked = false; Lock.off(); idv = null; form = {}; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
+Server.onOut = () => { S = null; busy = false; locked = false; offer = 0; Lock.off(); idv = null; form = {}; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
 
 // ---------- Taps
 // Runs one server action at a time, then refreshes.
@@ -391,6 +413,7 @@ const A = {
   },
   async bio() {
     if (Lock.on(S.me.id)) { Lock.off(); draw(); return toast('Fingerprint or face unlock is off.'); }
+    if (Date.now() > lockUntil) return go('addlock');
     close(); try { await Lock.enable(S.me.id, S.me.alias); toast('Done. Next time, unlock with your fingerprint or face.'); } catch { toast('That didn\'t work. You can turn it on later, under You.'); } draw();
   },
   lock() { close(); locked = true; view = 'locked'; S = null; chatId = null; msgs = []; pending = []; Server.live(false); $('#bar').innerHTML = ''; $('#bar').dataset.id = ''; draw(); },
@@ -456,6 +479,17 @@ const A = {
   same() { if (S.me.gender === 'Other') return toast('This filter works only for the Woman and Man options.'); act('update_me', save(!S.me.same_only), draw); },
   theme(t) { theme = t; try { localStorage.setItem('halo-theme', t); } catch {} paint(); document.querySelectorAll('[data-a^="theme:"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === 'theme:' + t)); },
   support: () => sheet(`<h2>You deserve more than a chat</h2><p>People on Halo are good company, but they aren't counsellors. A trained listener can help with the heavier things.</p><p><a href="https://findahelpline.com" target="_blank" rel="noopener" style="color:inherit;font-weight:700">findahelpline.com</a> lists free, confidential lines by country.</p><p><b>If you're in danger now, call your local emergency number.</b></p>${btn('close', 'Close')}`),
+  havecode() { const e = $('#a-email'); if (busy || !e.reportValidity()) return; resetTo = e.value.trim(); go('reset'); },
+  async again() {
+    if (busy || wait() > 0) return; busy = true;
+    try { await sendCode(); if ($('#sent')) $('#sent').innerHTML = sentLine(); tick(); toast('If that address has an account, a new code is on its way.'); } catch (e) { oops(e); } finally { busy = false; }
+  },
+  // A fingerprint or face is enough, which also helps someone who forgot the password on a phone that's still signed in.
+  async changepass() {
+    if (busy) return; let yes = false;
+    if (Lock.on(S.me.id) && await Secret.movable()) { busy = true; try { yes = await Lock.ask(); } catch {} finally { busy = false; } if (!yes) return toast('Not recognised. Try again.'); }
+    if (!S || view !== 'you') return; proven = yes; go('password');
+  },
   signout: async () => { Lock.cancel(); await notifyOff(); Server.signOut(); },
   askdelete: () => sheet(`<h2>Delete your account?</h2><p>This erases your details, photo, chats and friends straight away. It can't be undone.</p><p class="s">If someone has reported you, the host keeps that report and your alias.</p>${btn('delete', 'Delete my account')}${btn('close', 'Keep it', 'alt')}`),
   async delete() { try { const x = sub; await Server.call('delete_me'); sub = null; if (x) x.unsubscribe().catch(() => {}); Server.forget(); toast('Your account is deleted.'); } catch (e) { oops(e); } },
@@ -465,8 +499,29 @@ const A = {
   async closereport(id) { try { await Server.call('host_close_report', { p_id: +id }); await A.host(); } catch (e) { oops(e); } }
 };
 const F = {
-  signup: async () => { await Server.signUp($('#a-email').value.trim(), $('#a-pass').value); offer = true; await sync(); },
-  signin: async () => { await Server.signIn($('#a-email').value.trim(), $('#a-pass').value); offer = true; await sync(); },
+  signup: async () => { await Server.signUp($('#a-email').value.trim(), $('#a-pass').value); offer = Date.now(); await sync(); },
+  signin: async () => { await Server.signIn($('#a-email').value.trim(), $('#a-pass').value); offer = Date.now(); await sync(); },
+  async forgot() {
+    resetTo = $('#a-email').value.trim();
+    // Going back and forth doesn't send a second email straight away.
+    if (wait() <= 0) await sendCode();
+    if (view === 'forgot') go('reset');
+  },
+  async reset() {
+    const code = $('#r-code').value.replace(/\s/g, ''); if (!/^\d{6,10}$/.test(code)) throw { text: 'Type the code from the email, numbers only.' };
+    await Server.resetPassword(resetTo, code, $('#r-pass').value); sentAt = 0; offer = Date.now(); await sync(); toast('Your new password is saved.');
+  },
+  async password() {
+    const old = $('#p-old') ? $('#p-old').value : '', fresh = $('#p-new').value; let already = false;
+    if (!proven) {
+      // If an earlier try got through without an answer, the new password is already the current one.
+      try { await checkOld(old); } catch (e) { if (!e.text) throw e; try { await Server.checkPassword(fresh); already = true; } catch (x) { throw x.code === 'invalid_credentials' ? e : x; } }
+      if (old === fresh) throw { code: 'same_password' };
+    }
+    await Server.changePassword(fresh, already ? fresh : old, already); if (view === 'password') go('you');
+    toast('Your password is changed.');
+  },
+  async addlock() { await checkOld($('#p-old').value); if (view === 'addlock') { go('you'); offerLock(); } },
   async join() {
     const d = idv || { gender: ($('#j-gender') || {}).value, age: ($('#j-age') || {}).value, first: ($('#j-first') || {}).value, full: ($('#j-full') || {}).value };
     if (!idv && S.need_id) throw { text: 'Scan your ID first.' };
@@ -484,11 +539,13 @@ const F = {
   },
   async me() { await Server.call('update_me', save()); await sync(); draw(); toast('Saved.'); }
 };
+// Nothing else can be tapped while a password is being saved.
+function freeze(on) { saving = on; $('#view').inert = $('#tabs').inert = on || !$('#sheet').hidden; $('#view').classList.toggle('saving', on); }
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target.dataset.f;
   if (f === 'send') { const i = $('#msg'), t = i.value; i.value = ''; i.focus(); send(t); return; }
-  const b = e.target.querySelector('button.btn:not([type=button])'), err = $('#err'); if (busy) return; busy = true; if (b) b.disabled = true; if (err) err.textContent = '';
-  try { await F[f](); } catch (x) { const el = $('#err'); if (el) { el.textContent = x.text || say(x); el.scrollIntoView({ block: 'center' }); } } finally { busy = false; if (b) b.disabled = false; }
+  const b = e.target.querySelector('button.btn:not([type=button])'), err = $('#err'); if (busy) return; busy = true; if (b) b.disabled = true; if (['reset', 'password', 'addlock'].includes(f)) freeze(true); if (err) err.textContent = '';
+  try { await F[f](); } catch (x) { const el = $('#err'); if (el) { el.textContent = x.text || say(x); el.scrollIntoView({ block: 'center' }); } } finally { busy = false; if (b) b.disabled = false; if (saving) freeze(false); }
 });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'm-photo' || !e.target.files[0]) return;
@@ -501,7 +558,7 @@ document.addEventListener('change', async e => {
     act('set_photo', { p_photo: d }, () => { PICS[S.me.photo_v] = d; const e = $('#pho'); if (e) e.outerHTML = `<img class="pho" id="pho" src="${d}" alt="Your photo">`; toast('Photo saved.'); });
   } catch { toast('That picture couldn\'t be opened. Try another.'); } finally { URL.revokeObjectURL(u); }
 });
-document.addEventListener('click', e => { if (e.target.id === 'sheet') return close(); const m = e.target.closest('#map'); if (m && m.pick) { const b = m.getBoundingClientRect(), p = m.pick(e.clientX - b.left, e.clientY - b.top); if (p.region) A.part(p.region); else if (p.area) A.area(p.area); return; } const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
+document.addEventListener('click', e => { if (e.target.id === 'sheet') return close(); const m = e.target.closest('#map'); if (m && m.pick) { const b = m.getBoundingClientRect(), p = m.pick(e.clientX - b.left, e.clientY - b.top); if (p.region) A.part(p.region); else if (p.area) A.area(p.area); return; } const b = e.target.closest('[data-a]'); if (!b || b.disabled || saving) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
 document.addEventListener('keydown', e => {
   if ($('#sheet').hidden) return; if (e.key === 'Escape') return close(); if (e.key !== 'Tab') return;
   const f = [...document.querySelectorAll('.sh button:not(:disabled),.sh a')], d = document.activeElement;

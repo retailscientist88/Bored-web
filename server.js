@@ -10,11 +10,12 @@ window.Server = (() => {
 
   class Fail extends Error { constructor(code, status) { super(code); this.code = code; this.status = status; } }
 
-  async function post(path, body, token) {
+  const post = (path, body, token) => request('POST', path, body || {}, token);
+  async function request(method, path, body, token) {
     let res;
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
     try {
-      res = await fetch(url + path, { method: 'POST', signal: stop.signal, headers: { apikey: key, 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || key) }, body: JSON.stringify(body || {}) });
+      res = await fetch(url + path, { method, signal: stop.signal, headers: { apikey: key, 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || key) }, body: body && JSON.stringify(body) });
     } catch { throw new Fail('offline', 0); } finally { clearTimeout(timer); }
     const text = await res.text();
     let data = null;
@@ -42,15 +43,55 @@ window.Server = (() => {
   async function enter(d, password) { entering = true; try { keep(d); await Secret.unlock(session.id, password, call); } catch (e) { store(null); throw e; } finally { entering = false; } }
   function out() { store(null); Secret.forget(); live(false); onOut(); }
 
-  async function call(name, args) {
+  const call = (name, args) => asMe('POST', '/rest/v1/rpc/' + name, args || {});
+  async function asMe(method, path, body) {
     if (!session) throw new Fail('signed_out', 401);
     if (session.until < Date.now()) await refresh();
-    try { return await post('/rest/v1/rpc/' + name, args, session.access); }
+    try { return await request(method, path, body, session.access); }
     catch (e) {
-      if (e.status !== 401) throw e;
+      if (e.status !== 401 && e.code !== 'bad_jwt') throw e;
       await refresh();
-      return post('/rest/v1/rpc/' + name, args, session.access);
+      return request(method, path, body, session.access);
     }
+  }
+
+  // ---- Passwords
+  const end = token => post('/auth/v1/logout?scope=local', {}, token).catch(() => {});
+  // Only problems that say nothing about the account are passed on. The rest happen only for real accounts, so they would give one away.
+  async function sendReset(email) {
+    try { await post('/auth/v1/recover', { email }); } catch (e) { if (['offline', 'validation_failed', 'email_address_invalid'].includes(e.code)) throw e; }
+  }
+  // A code works once. Once it's accepted, the session it gave is held here, so a refused password or a lost connection doesn't need a new code.
+  let held = null;
+  function dropReset() { const h = held; held = null; if (h) end(h.d.access_token); }
+  async function resetPassword(email, code, password) {
+    if (held && held.email !== email) dropReset();
+    if (!held) held = { email, d: await post('/auth/v1/verify', { type: 'recovery', email, token: code }) };
+    const { d } = held;
+    try { await request('PUT', '/auth/v1/user', { password }, d.access_token); }
+    catch (e) {
+      // The held session ran out, so they do need a new code.
+      if (e.status === 401 || e.status === 403) { held = null; throw new Fail('otp_expired', 403); }
+      // They remembered it after all, or an earlier try got through.
+      if (e.code !== 'same_password') throw e;
+    }
+    await enter(d, password); held = null;
+  }
+  // Checks the password without touching the session in use.
+  async function checkPassword(password) {
+    const { email } = await asMe('GET', '/auth/v1/user');
+    end((await post('/auth/v1/token?grant_type=password', { email, password })).access_token);
+  }
+  // "already" means the account is known to use this password, because an earlier try got through without an answer.
+  async function changePassword(password, current, already) {
+    const r = await Secret.relock(session.id, password, call, current);
+    try { await asMe('PUT', '/auth/v1/user', { password }); }
+    catch (e) {
+      // No clear answer: it may have changed or not, so every lock stays.
+      if (!e.status || e.status >= 500) throw new Fail('no_answer', e.status);
+      if (e.code !== 'same_password' || !(already || r.unfinished)) { await Secret.finish(r, false, call); throw e; }
+    }
+    await Secret.finish(r, true, call);
   }
 
   // ---- Live signal: one private channel per person. Messages carry no content; the app then asks the server what changed.
@@ -95,7 +136,8 @@ window.Server = (() => {
     set onPing(f) { onPing = f; }, set onOut(f) { onOut = f; },
     async signUp(email, password) { const d = await post('/auth/v1/signup', { email, password }); if (!d.access_token) throw new Fail('confirm_on', 400); await enter(d, password); },
     async signIn(email, password) { await enter(await post('/auth/v1/token?grant_type=password', { email, password }), password); },
-    async signOut() { const t = session && session.access; if (t) post('/auth/v1/logout?scope=local', {}, t).catch(() => {}); out(); },
+    sendReset, resetPassword, dropReset, checkPassword, changePassword,
+    async signOut() { const t = session && session.access; if (t) end(t); dropReset(); out(); },
     forget: out
   };
 })();
