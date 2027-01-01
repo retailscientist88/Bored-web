@@ -178,8 +178,7 @@ window.IdCheck = (() => {
       const hide = () => { if (document.hidden && box && ['card', 'face', 'wait'].includes(box.dataset.step)) { round++; fail('The check was paused', 'Keep Halo open until it finishes.'); } };
       document.addEventListener('visibilitychange', hide);
       page('Check your ID', `<p>You'll scan the front and back of your national ID, then take a live selfie.</p>
-<div class="card list"><p><b>It stays on your phone.</b> Your ID pictures, ID number, birth date and face are never sent or saved.</p><p><b>Halo keeps three things:</b> your name, gender and age range. They come from the card and can't be changed later.</p><p><b>Your name stays hidden</b> until you choose to share it in a chat.</p></div>
-<p class="s">This catches simple mistakes and false names. It can miss a well-made fake card, and it can sometimes fail a real person.</p>`, [['I agree, start', '', begin], ['Not now', 'alt', () => end(null)]]);
+<div class="card list"><p><b>It stays on your phone.</b> Your ID pictures, ID number, birth date and face are never sent or saved.</p><p><b>Halo keeps three things:</b> your name, gender and age range. They come from the card and can't be changed later.</p><p><b>Your name stays hidden</b> until you choose to share it in a chat.</p></div>`, [['I agree, start', '', begin], ['Not now', 'alt', () => end(null)]]);
     });
   }
   return { run, parse, agrees, range };
