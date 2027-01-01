@@ -11,7 +11,7 @@ self.addEventListener('push', e => e.waitUntil((async () => {
   try { kind = e.data.json().kind; } catch {}
   const [title, body] = SAY[kind] || SAY.wave;
   const open = (await self.clients.matchAll({ type: 'window' })).some(c => c.visibilityState === 'visible');
-  await self.registration.showNotification(title, { body, tag: 'halo-' + kind, renotify: !open, silent: open, icon: 'icons/192.png', data: { kind } });
+  await self.registration.showNotification(title, { body, tag: 'halo-' + kind, renotify: !open, silent: open, icon: 'icons/192.png', badge: 'icons/badge.png', data: { kind } });
   // Phones insist on a notification for every push. If Halo is already on screen, clear it at once.
   if (open) for (const n of await self.registration.getNotifications()) n.close();
 })()));

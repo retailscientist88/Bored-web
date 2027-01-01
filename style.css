@@ -105,3 +105,6 @@ textarea.field{min-height:84px;resize:none;border-radius:20px}
 .empty{padding:0 20px 20px}.w{min-height:0}
 
 @media(hover:none){.sw{touch-action:manipulation}}
+
+.logo{line-height:0}.logo img{width:min(230px,62vw);height:auto}.logo .night,[data-dark] .logo .day{display:none}[data-dark] .logo .night{display:inline}.lead{font-size:28px}
+#brand{padding:12px 20px 8px;line-height:0;flex:none}#brand[hidden]{display:none}#brand img{height:34px;width:auto}#brand .night,[data-dark] #brand .day{display:none}[data-dark] #brand .night{display:inline}#brand:not([hidden])+#view .pad{padding-top:8px}

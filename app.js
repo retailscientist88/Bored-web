@@ -110,15 +110,16 @@ function building(list, mode) {
   return `<div class="bld"><i class="tank"></i><i class="mast"></i><div class="fl">${h}</div><div class="gr">${mode ? `<button type="button" class="w" data-a="room">${roomPic(n)}Open room</button>` : `<div class="w">${roomPic(n)}</div>`}<div class="door"></div></div></div>`;
 }
 
+const LOGO = '<h1 class="logo"><img class="day" src="icons/logo.svg" alt="Halo"><img class="night" src="icons/logo-dark.svg" alt="Halo"></h1>';
 const V = {
-  load: () => '<div class="pad"><h1>Halo</h1><p>Opening…</p></div>',
+  load: () => `<div class="pad" style="justify-content:center;align-items:center">${LOGO}<p>Opening…</p></div>`,
   nowhere: () => '<div class="pad"><h1>Halo isn\'t connected yet</h1><p>The host still needs to connect this page to a server.</p></div>',
   offline: () => `<div class="pad"><h2>Can't reach Halo</h2><p>Check your internet connection.</p>${btn('retry', 'Try again')}</div>`,
   removed: () => `<div class="pad"><h2>You no longer have access</h2><p>The host has removed this account. Contact them if you think that's a mistake.</p>${btn('signout', 'Sign out', 'alt')}</div>`,
-  welcome: () => `<div class="pad" style="flex:none;padding-bottom:26px"><h1>Someone nearby is free to talk right now</h1><p>A private place for friends, by invite only. Stay anonymous for as long as you like.</p>${btn('go:signup', 'I have an invite')}${btn('go:signin', 'Sign in', 'alt')}</div>${building([1, 2, 3], 0)}`,
+  welcome: () => `<div class="pad" style="flex:none;padding-bottom:26px">${LOGO}<h2 class="lead">Someone nearby is free to talk right now</h2><p>A private place for friends, by invite only. Stay anonymous for as long as you like.</p>${btn('go:signup', 'I have an invite')}${btn('go:signin', 'Sign in', 'alt')}</div>${building([1, 2, 3], 0)}`,
   signup: () => account('signup', 'Create your account', 'Create account', 'new-password', 'At least 8 characters. Halo can\'t email you a reset, so save it somewhere safe.'),
   signin: () => account('signin', 'Welcome back', 'Sign in', 'current-password', 'Forgotten it? Ask your host to help.'),
-  join: () => `<form class="pad" data-f="join"><h2>Set up your window</h2><p>Others first see only your alias, gender and age range.</p>
+  join: () => `<form class="pad" data-f="join"><img src="icons/mark.svg" alt="" style="width:64px"><h2>Set up your window</h2><p>Others first see only your alias, gender and age range.</p>
 ${field('j-code', 'Invite code', `required maxlength="16" autocapitalize="characters" autocomplete="off" value="${esc(invite())}"`)}
 ${field('j-alias', 'Alias', 'required minlength="2" maxlength="14" autocomplete="off"', 'Don\'t use your real name.')}
 <div class="f"><span class="lab" id="lg">Gender</span><div class="seg" role="radiogroup" aria-labelledby="lg">${['Woman', 'Man', 'Other'].map(g => `<button type="button" role="radio" aria-checked="false" data-a="pick:j-gender:${g}">${g}</button>`).join('')}</div><input type="hidden" id="j-gender"></div>
@@ -162,7 +163,7 @@ ${H.reports.length ? `<h3>Reports</h3><div class="card list">${H.reports.map(r =
 <h3>${plural(H.members.filter(m => !m.removed).length, 'member', 'members')}</h3><div class="card list">${H.members.map(m => `<div class="row"><span class="g"><b>${esc(m.alias)}</b><br><span class="s">${m.host ? 'Host' : m.removed ? 'Removed' : 'Joined ' + new Date(m.joined).toLocaleDateString()}</span></span>${m.host || m.removed ? '' : `<button type="button" class="link bad" data-a="askremove:${esc(m.id)}:${esc(m.alias)}">Remove</button>`}</div>`).join('')}</div></div>`
 };
 let H = { invites: [], members: [], reports: [] };
-const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}">${back('go:welcome')}<h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button></div></form>`;
+const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}"><div class="row">${back('go:welcome')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button></div></form>`;
 const invite = () => { const c = decodeURIComponent(location.hash.slice(1)); return /^[A-Za-z0-9-]{6,16}$/.test(c) ? c.toUpperCase() : ''; };
 
 const TABBED = ['near', 'mood', 'chats', 'you', 'host'];
@@ -180,6 +181,7 @@ function draw() {
 function tabs() {
   const n = S && S.chats ? S.chats.reduce((t, c) => t + (c.id === chatId && view === 'chat' ? 0 : c.unread), 0) : 0;
   $('#tabs').innerHTML = TABBED.includes(view) ? `<nav class="tabs">${TAB.map(([k, t, d]) => `<button type="button" data-a="go:${k}" ${view === k || (k === 'near' && view === 'mood') || (k === 'you' && view === 'host') ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}${k === 'chats' && n ? ` (${n})` : ''}</button>`).join('')}</nav>` : '';
+  $('#brand').hidden = !TABBED.includes(view);
   const w = S && S.incoming ? S.incoming.length : 0;
   document.title = n + w ? `(${n + w}) Halo` : 'Halo';
 }
