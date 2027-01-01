@@ -155,11 +155,15 @@ window.IdCheck = (() => {
   }
 
   // ---- Screens. Gives back the details, or null if they stop.
+  let quit = null;
+  // The phone's back button ends the check, like Cancel.
+  const cancel = () => { if (box && quit) quit(null); };
   function run() {
     return new Promise(done => {
       const mine = ++token, alive = () => mine === token && !!box;
       box = document.createElement('div'); box.id = 'idc'; document.querySelector('#app').append(box); document.querySelector('#view').inert = document.querySelector('#tabs').inert = true;
       const end = r => { token++; off(); if (reader) reader.terminate(); reader = null; waiting = {}; ready = null; box.remove(); box = null; document.querySelector('#view').inert = document.querySelector('#tabs').inert = false; document.removeEventListener('visibilitychange', hide); done(r); };
+      quit = end;
       const page = (h, body, buttons) => { off(); box.dataset.step = 'page'; box.innerHTML = `<div class="pad"><h2 tabindex="-1"></h2>${body}<div class="end">${buttons.map(([t, c], i) => `<button type="button" class="btn ${c || ''}" data-i="${i}">${t}</button>`).join('')}</div></div>`; q('h2').textContent = h; q('h2').focus(); box.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => buttons[b.dataset.i][2](); }); };
       const fail = (h, why) => { page(h, '<p></p>', [['Try again', '', begin], ['Not now', 'alt', () => end(null)]]); q('p').textContent = why; };
       let round = 0;
@@ -181,5 +185,5 @@ window.IdCheck = (() => {
 <div class="card list"><p><b>It stays on your phone.</b> Your ID pictures, ID number, birth date and face are never sent or saved.</p><p><b>Halo keeps three things:</b> your name, gender and age range. They come from the card and can't be changed later.</p><p><b>Your name stays hidden</b> until you choose to share it in a chat.</p></div>`, [['I agree, start', '', begin], ['Not now', 'alt', () => end(null)]]);
     });
   }
-  return { run, parse, agrees, range };
+  return { run, cancel, parse, agrees, range };
 })();
