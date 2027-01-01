@@ -33,39 +33,32 @@ window.Secret = (() => {
   // The private key itself, if this phone has the right one and can copy it out.
   async function copy(k, id, pub) { if (!k || k.id !== id || k.pub !== pub) return null; try { return await C.exportKey('pkcs8', k.key); } catch { return null; } }
 
-  // Another phone may change the box between reading and saving. The server then refuses, and it's done again from a fresh read.
-  async function steady(f) { for (let left = 3; ; left--) try { return await f(left); } catch (e) { if (e.code !== 'keys_changed' || !left) throw e; } }
-
   // Called at sign-in, the only time the password is at hand.
   async function unlock(id, password, call) {
     // Check that this browser can keep a key before touching anything on the server.
     try { await store('readwrite', s => s.put(1, 'test')); } catch { throw Object.assign(new Error('no_store'), { code: 'no_store' }); }
-    return steady(left => unlockOnce(id, password, call, left));
-  }
-  async function unlockOnce(id, password, call, left) {
     const had = await call('my_keys');
     if (had) {
       const all = locks(had.box); let raw;
       for (const one of all) {
         raw = await unpick(id, one, password); if (!raw) continue;
         // This password is the current one, so the other locks are left over.
-        if (all.length > 1) await call('set_keys', { p_pub: had.pub, p_box: one, p_was: had.box }).catch(e => { if (e.code === 'keys_changed' && left) throw e; });
+        if (all.length > 1) await call('set_keys', { p_pub: had.pub, p_box: one }).catch(() => {});
         return keep(id, had.pub, raw);
       }
       // The password was changed since. If this phone still has the key, lock that one again so old messages stay readable.
       raw = await copy(await store('readonly', s => s.get('me')), id, had.pub);
-      if (raw) { await call('set_keys', { p_pub: had.pub, p_box: await lockUp(id, raw, password), p_was: had.box }); return keep(id, had.pub, raw); }
+      if (raw) { await call('set_keys', { p_pub: had.pub, p_box: await lockUp(id, raw, password) }); return keep(id, had.pub, raw); }
     }
     const pair = await C.generateKey(EC, true, ['deriveBits']), pub = b64(await C.exportKey('raw', pair.publicKey)), raw = await C.exportKey('pkcs8', pair.privateKey);
-    await call('set_keys', { p_pub: pub, p_box: await lockUp(id, raw, password), ...(had ? { p_was: had.box } : {}) });
+    await call('set_keys', { p_pub: pub, p_box: await lockUp(id, raw, password) });
     await keep(id, pub, raw);
   }
 
   // Changing the password while signed in. First the server gets a lock for the new password next to the old ones, then the password changes, then finish() tidies up.
   // So wherever it stops, the key opens with whichever password is the current one.
   const no = code => Object.assign(new Error(code), { code });
-  const relock = (id, password, call, current) => steady(() => relockOnce(id, password, call, current));
-  async function relockOnce(id, password, call, current) {
+  async function relock(id, password, call, current) {
     const had = await call('my_keys'); if (!had || !mine || had.pub !== mine.pub) throw no('no_key');
     let raw = await copy(mine, id, had.pub), now = null, old = []; const all = locks(had.box);
     for (const one of all) {
@@ -78,16 +71,16 @@ window.Secret = (() => {
     // Any of the old locks may be the one that counts, if an earlier change got no answer or another phone is changing it too. Three locks fit.
     if (old.length > 2) { if (!now) throw no('unfinished'); old = [...new Set([old[0], now])]; }
     const one = await lockUp(id, raw, password), box = [one, ...old].join('.');
-    await call('set_keys', { p_pub: had.pub, p_box: box, p_was: had.box });
+    await call('set_keys', { p_pub: had.pub, p_box: box });
     return { pub: had.pub, one, box, before: had.box, unfinished: all.length > 1 };
   }
-  // Best effort. If another phone has touched the box meanwhile, its locks stay and this one goes first. That also tells the other phone to leave them all.
+  // Best effort. If another phone has touched the box meanwhile, its locks stay, and a lock that's in use is put back if it's gone.
   async function finish(r, changed, call) {
-    try { await steady(async () => {
+    try {
       const had = await call('my_keys'); if (!had || had.pub !== r.pub) return;
-      const all = locks(had.box), box = had.box === r.box ? changed ? r.one : r.before : changed && all[0] !== r.one ? [r.one, ...all.filter(x => x !== r.one).slice(0, 2)].join('.') : '';
-      if (box) await call('set_keys', { p_pub: r.pub, p_box: box, p_was: had.box });
-    }); } catch {}
+      const all = locks(had.box), box = had.box === r.box ? changed ? r.one : r.before : changed && !all.includes(r.one) ? [r.one, ...all.slice(0, 2)].join('.') : '';
+      if (box) await call('set_keys', { p_pub: r.pub, p_box: box });
+    } catch {}
   }
   const movable = async () => !!mine && !!await copy(mine, mine.id, mine.pub);
 

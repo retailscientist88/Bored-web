@@ -18,8 +18,7 @@ const SAY = {
   bad_code: 'Halo isn\'t taking new people right now.', alias_taken: 'Someone already uses that alias. Try another.',
   adults_only: 'Halo is for people 18 and over.', not_available: 'They\'ve just become unavailable.', wave_gone: 'That wave has faded.', chat_over: 'Time\'s up for this chat.',
   no_chat: 'This chat has ended.', not_live: 'Your light has gone off.', not_revealed: 'You both need to share all four details first.', need_photo: 'Add a photo first, under You.',
-  need_id: 'Check your ID first. It\'s under You.', already_checked: 'Your ID is already checked.', check_yours: 'Check your own ID first, so you know it works.', no_store: 'This browser won\'t let Halo keep your chat key. Leave private browsing, or try another browser.', bad_words: 'Choose an alias without abusive words.', no_pub: 'They need to open the new version of Halo before you can message them.', not_encrypted: 'Close Halo fully and open it again to get the latest version.',
-  they_asked: 'They\'ve already asked you. Choose Accept or Not now.', no_request: 'That request isn\'t waiting any more.', keys_changed: 'Another phone is changing your password too. Wait a moment and try again.'
+  need_id: 'Check your ID first. It\'s under You.', already_checked: 'Your ID is already checked.', check_yours: 'Check your own ID first, so you know it works.', no_store: 'This browser won\'t let Halo keep your chat key. Leave private browsing, or try another browser.', bad_words: 'Choose an alias without abusive words.', no_pub: 'They need to open the new version of Halo before you can message them.', not_encrypted: 'Close Halo fully and open it again to get the latest version.'
 };
 const say = e => SAY[e && e.code] || (/check constraint|too long/.test(e && e.message) ? 'Something there is too long or not allowed.' : 'Something went wrong. Try again.');
 
@@ -55,7 +54,7 @@ const clock = t => { const s = Math.max(0, Math.ceil((Date.parse(t) - now()) / 1
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const HOMED = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const CAN = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-let worker = null, sub = null, pushKey = '', subKnown = false;
+let worker = null, sub = null, pushKey = '';
 if ('serviceWorker' in navigator) worker = navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
 const notified = () => !!(sub && S && S.me && S.me.push);
 const un64 = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -70,7 +69,7 @@ async function prepare() {
     pushKey = await Server.call('push_key') || ''; sub = await w.pushManager.getSubscription();
     // Phones sometimes renew the address, and the server may have dropped an old one.
     if (sub && Notification.permission === 'granted') { await tell(sub); await sync(); } else sub = null;
-    subKnown = true; bells();
+    if (view === 'mood' || view === 'near') draw();
   } catch {}
 }
 async function notifyOn() {
@@ -79,43 +78,11 @@ async function notifyOn() {
   try {
     if (await Notification.requestPermission() !== 'granted') return A.nohelp();
     sub = await (await worker).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: un64(pushKey) });
-    await tell(sub); await sync(); bells(); toast('Notifications are on.');
+    await tell(sub); await sync(); draw(); toast('Notifications are on.');
   } catch (e) { sub = null; e.code ? oops(typeof e.code === 'string' ? e : {}) : toast('Your browser couldn\'t turn on notifications.'); }
 }
-// Works before the app has loaded, such as on the lock screen. Without a session only the browser's side ends, and the server drops the address at the next push.
-async function notifyOff() {
-  let x = sub; sub = null;
-  try { x ||= await (await navigator.serviceWorker.getRegistration()).pushManager.getSubscription(); } catch {}
-  if (!x) return;
-  if (Server.signedIn) try { await Server.call('push_off', { p_endpoint: x.endpoint }); } catch {}
-  try { await x.unsubscribe(); } catch {}
-}
-const bell = () => `<div class="row card slim" id="bell"><span class="g"><b id="lb">Notify me of waves and messages</b><br><span class="s">${notified() ? 'You can lock your phone. You\'ll stay visible while your light is on.' : 'You\'ll also stay visible after you leave Halo, while your light is on.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${notified()}" aria-labelledby="lb" data-a="bell"></button></div>`;
-// Shows the switch's new state. Under You only the switch changes, so nothing typed there is lost.
-function bells() { if (view === 'you') { const e = $('#bell'); if (e) e.outerHTML = bell(); } else if (view === 'chat') bubbles(); else if (['mood', 'near', 'chats'].includes(view)) draw(); }
-// One line offering notifications, in the first private chat with a message in it. Once closed, it never comes back on this phone.
-const NUDGE = 'halo-nudge';
-function nudge() {
-  if (view !== 'chat' || !CAN || !subKnown || notified() || Notification.permission === 'denied' || !(pending.length || msgs.some(m => m.kind !== 'sys'))) return '';
-  try {
-    const at = localStorage.getItem(NUDGE); if (at === 'no') return '';
-    if (at !== chatId) { if (at && S.chats.some(c => c.id === at)) return ''; localStorage.setItem(NUDGE, chatId); }
-  } catch { return ''; }
-  return '<div class="nudge"><span class="g">Get told when they reply</span><button type="button" class="link" data-a="bell">Turn on</button><button type="button" class="x" data-a="nonudge" aria-label="Don\'t show this again">✕</button></div>';
-}
-// Once a chat is on screen, its notification has done its job.
-const hush = async () => { try { for (const n of await (await worker).getNotifications({ tag: 'halo-message' })) n.close(); } catch {} };
-// Someone tapped a message notification. It waits here until Halo is unlocked and up to date.
-let toChats = location.search === '?open=chats';
-if (toChats) history.replaceState(history.state, '', location.pathname + location.hash);
-if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (!e.data || e.data.open !== 'chats') return; toChats = true; if (!document.hidden && Server.signedIn) sync().catch(() => {}); });
-function news() {
-  toChats = false; const u = S.chats.filter(c => c.unread);
-  // Already reading the right chat.
-  if (view === 'chat' && (!u.length || (u.length === 1 && u[0].id === chatId))) return false;
-  if (u.length === 1) openChat(u[0].id, 'chats'); else go('chats');
-  return true;
-}
+async function notifyOff() { const x = sub; sub = null; if (x) { try { await Server.call('push_off', { p_endpoint: x.endpoint }); } catch {} try { await x.unsubscribe(); } catch {} } }
+const bell = () => `<div class="row card slim"><span class="g"><b id="lb">Notify me when someone waves</b><br><span class="s">${notified() ? 'You can lock your phone. You\'ll stay visible while your light is on.' : 'Stay visible after you leave Halo.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${notified()}" aria-labelledby="lb" data-a="bell"></button></div>`;
 
 // ---------- Drawing
 const root = document.documentElement, night = matchMedia('(prefers-color-scheme:dark)');
@@ -205,7 +172,7 @@ ${pin ? '<div><button type="button" class="link" data-a="locate" style="padding:
   },
   chats: () => {
     const live = c => c.ends_at && !c.over, g = [['Talking now', S.chats.filter(live)], ['Time\'s up', S.chats.filter(c => c.over)], ['Friends', S.chats.filter(c => c.friends && !c.ends_at)], ['Kept talking', S.chats.filter(c => !c.friends && !c.ends_at)]].filter(x => x[1].length);
-    return `<div class="pad"><h2>Chats</h2>${bell()}${g.length ? g.map(([t, l]) => `<h3>${t}</h3><div class="card list">${l.map(c => `<button type="button" class="row" style="width:100%;text-align:left" data-a="chat:${esc(c.id)}"><span style="width:56px;flex:none">${pane(1, c.level, pic(c.other))}</span><span class="g"><b>${esc(nameOf(c.other))}</b><br><span class="s">${c.over ? 'Choose whether to keep talking' : c.ends_at ? 'Chat is open' : c.friends ? 'Also known as ' + esc(c.other.alias) : 'You both chose to keep talking'}</span></span>${c.unread ? `<span class="pill" aria-label="${c.unread} unread">${c.unread}</span>` : ''}</button>`).join('')}</div>`).join('') : `<p>Chats appear here once someone waves back.</p>${btn('go:near', 'See who\'s here')}`}</div>`;
+    return `<div class="pad"><h2>Chats</h2>${g.length ? g.map(([t, l]) => `<h3>${t}</h3><div class="card list">${l.map(c => `<button type="button" class="row" style="width:100%;text-align:left" data-a="chat:${esc(c.id)}"><span style="width:56px;flex:none">${pane(1, c.level, pic(c.other))}</span><span class="g"><b>${esc(nameOf(c.other))}</b><br><span class="s">${c.over ? 'Choose whether to keep talking' : c.ends_at ? 'Chat is open' : c.friends ? 'Also known as ' + esc(c.other.alias) : 'You both chose to keep talking'}</span></span>${c.unread ? `<span class="pill" aria-label="${c.unread} unread">${c.unread}</span>` : ''}</button>`).join('')}</div>`).join('') : `<p>Chats appear here once someone waves back.</p>${btn('go:near', 'See who\'s here')}`}</div>`;
   },
   chat: () => `<div class="ch"><button type="button" data-a="leave" class="back" style="margin:0 -8px" aria-label="Back">‹</button><div class="pic" id="pic"></div><div class="g" style="flex:1"><h3 id="nm"></h3><div class="t" id="tm"></div></div>${view === 'room' ? '' : '<button type="button" data-a="more" aria-label="Safety options" style="width:40px;font-size:22px;padding:0">⋮</button>'}</div>${view === 'room' ? '' : '<div class="acts" id="acts"></div>'}<div id="msgs" aria-live="polite"></div><div class="ops" id="ops"></div><form class="cmp" data-f="send"><input class="field" id="msg" maxlength="1000" placeholder="Message" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="btn">Send</button></form>`,
   room: () => V.chat(),
@@ -215,7 +182,6 @@ ${pin ? '<div><button type="button" class="link" data-a="locate" style="padding:
 ${field('m-int', 'Interests', `required maxlength="120" value="${esc(S.me.interests)}"`)}${S.me.checked ? details(S.me) : field('m-first', 'First name', `required maxlength="40" value="${esc(S.me.first)}"`) + field('m-full', 'Full name', `required maxlength="80" value="${esc(S.me.full)}"`) + `<div class="card" style="display:grid;gap:12px"><div><h3>Check your ID</h3><p class="s">Takes your name, gender and age range from your national ID, then locks them.${S.me.host ? ' Once yours passes, everyone else will need to do it too.' : ''}</p></div>${btn('idcheck', 'Scan my ID')}</div>`}
 <div class="row"><span class="g"><b id="ls">Same gender only</b><br><span class="s">Hides you and them from each other. ${S.need_id ? 'Uses the gender on people\'s IDs.' : 'Uses the gender people chose, which may not be checked.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${S.me.same_only}" aria-labelledby="ls" data-a="same"></button></div>
 <p class="err" id="err" role="alert"></p><button class="btn">Save</button>
-${bell()}
 ${bio ? `<div class="row"><span class="g"><b id="lk">Fingerprint or face unlock</b><br><span class="s">${Lock.on(S.me.id) ? 'Halo locks when you leave it for 5 minutes.' : 'Skip typing your password on this phone.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${Lock.on(S.me.id)}" aria-labelledby="lk" data-a="bio"></button></div>` : ''}<span class="lab">Appearance</span><div class="seg">${[['', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button type="button" data-a="theme:${k}" aria-pressed="${theme === k}">${t}</button>`).join('')}</div>
 ${S.me.host ? btn('host', 'Members', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${btn('changepass', 'Change password', 'alt')}${Lock.on(S.me.id) ? btn('lock', 'Lock Halo', 'alt') : ''}${btn(Lock.on(S.me.id) ? 'asksignout' : 'signout', 'Sign out', 'alt')}<button type="button" class="link bad" data-a="askdelete">Delete my account</button></form>`,
   host: () => `<div class="pad">${back('go:you')}<h2>Members</h2>
@@ -237,10 +203,10 @@ function draw() {
   v.innerHTML = V[view](); v.scrollTop = same ? top : 0; shown = view; drawn = key();
   if (note !== null) $('#l-note').value = note;
   tabs();
-  if (view === 'chat' || view === 'room') { $('#msg').value = unsent[spot()] || ''; chatHead(); bubbles(); }
+  if (view === 'chat' || view === 'room') { chatHead(); bubbles(); }
   if (view === 'map') drawMap();
   if (at) { const e = [...document.querySelectorAll('[data-a]')].find(e => e.dataset.a === at); if (e) e.focus({ preventScroll: true }); } else if (!same) v.focus({ preventScroll: true });
-  bar(); tick(); guard(); settle();
+  bar(); tick(); guard();
 }
 const drawMap = () => { const b = $('#map'); if (b) UaeMap.draw(b, { region, chosen: mapMode === 'pin' ? new Set(pinned ? [pinned] : []) : picked, counts: counts(), pin: mapMode === 'pin' }); };
 function tabs() {
@@ -251,7 +217,7 @@ function tabs() {
   document.title = n + w ? `(${n + w}) Halo` : 'Halo';
 }
 // What a screen depends on, so a refresh redraws only when something visible changed.
-const key = () => !S || !S.member ? view : JSON.stringify(view === 'mood' ? [S.need_id && !S.me.checked] : view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, [...picked], notified()] : view === 'chats' ? [S.chats, notified()] : view === 'map' ? [counts(), mapMode] : view);
+const key = () => !S || !S.member ? view : JSON.stringify(view === 'mood' ? [S.need_id && !S.me.checked] : view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, [...picked], notified()] : view === 'chats' ? S.chats : view === 'map' ? [counts(), mapMode] : view);
 function bar() {
   const list = S && S.member && view !== 'load' ? S.incoming.filter(w => Date.parse(w.until) > now()) : [], id = list.map(w => w.wave).join();
   const b = $('#bar'); if (b.dataset.id === id) return; b.dataset.id = id;
@@ -261,70 +227,28 @@ function bar() {
 let toastTimer;
 function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 4200); }
 let last;
-function sheet(h) { if ($('#sheet').hidden) last = document.activeElement; $('#view').inert = $('#tabs').inert = true; $('#sheet').innerHTML = `<div class="sh" role="dialog" aria-modal="true" tabindex="-1">${h}</div>`; $('#sheet').hidden = false; $('.sh').focus({ preventScroll: true }); guard(); settle(); }
-// A const, so the browser's own window.close still works.
-const close = () => { lockUntil = 0; if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; guard(); if (last && last.isConnected) last.focus({ preventScroll: true }); };
-// Closes a sheet because the person chose to. Staying in Halo opens a chat that started meanwhile.
-let held = null;
-function dismiss() {
-  const id = $('#bye') && held; close(); held = null;
-  const c = id && S && S.chats && S.chats.find(x => x.id === id && !x.over); if (c) { openChat(id); toast(c.other.alias + ' is here. Say hello.'); }
-}
+function sheet(h) { if ($('#sheet').hidden) last = document.activeElement; $('#view').inert = $('#tabs').inert = true; $('#sheet').innerHTML = `<div class="sh" role="dialog" aria-modal="true" tabindex="-1">${h}</div>`; $('#sheet').hidden = false; $('.sh').focus({ preventScroll: true }); guard(); }
+function close() { lockUntil = 0; if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; guard(); if (last && last.isConnected) last.focus({ preventScroll: true }); }
 function go(v) {
   const mail = !['signin', 'signup', 'forgot'].includes(v) ? '' : $('#a-email') ? $('#a-email').value : view === 'reset' ? resetTo : ''; close(); if (S && S.member && v === 'near' && !S.me.live_until) v = 'mood'; if (v !== 'chat' && v !== 'over') chatId = null; view = v; draw();
   if (mail) $('#a-email').value = mail;
 }
 
-// ---------- The phone's back button
-// The address bar's history holds one entry per level: 0 at the bottom, 1 for a home screen, one more for each screen, sheet or ID check on top.
-// Browsers skip entries that were added without a tap, so they're added only while handling one. Going back never adds any.
-// An entry holds nothing but its level.
-let from = 'near', level = (history.state && history.state.halo) || 0, tapped = false;
-if (!history.state) history.replaceState({ halo: 0 }, '');
-const UP = { room: 'near', chats: 'near', you: 'near', host: 'you', password: 'you', addlock: 'you', signup: 'welcome', signin: 'welcome', forgot: 'signin', reset: 'forgot' };
-const up = v => v === 'chat' || v === 'over' ? from : v === 'map' ? (mapMode === 'pin' ? 'mood' : 'near') : UP[v];
-function depth() { let n = 1, v = view; while ((v = up(v))) n++; return n + !$('#sheet').hidden + !!$('#idc'); }
-// Adds the missing entries. If there are too many, going back skips them.
-function settle() {
-  if (!tapped || $('#bye') || (navigator.userActivation && !navigator.userActivation.isActive)) return;
-  for (const n = depth(); level < n;) history.pushState({ halo: ++level }, '');
-}
-addEventListener('popstate', e => {
-  // A new # in the address, not a move through Halo's own entries.
-  if (!e.state || e.state.halo === undefined) { history.replaceState({ halo: ++level }, ''); return; }
-  const was = level; level = e.state.halo;
-  if (level >= was) { if ($('#bye')) dismiss(); return; }
-  if (saving) { history.go(was - level); return; }
-  tapped = false;
-  // The invite code stays in older entries, and is no longer needed.
-  if (S && S.member && location.hash) history.replaceState(history.state, '', location.pathname + location.search);
-  const extra = level - depth() + 1; if (extra > 0) { history.go(-extra); return; }
-  if ($('#idc')) IdCheck.cancel(); else if (!$('#sheet').hidden) close(); else if (up(view)) go(up(view));
-  else { held = null; return sheet(`<div id="bye"><h2>Leave Halo?</h2></div><p>Press back once more to leave.</p>${btn('close', 'Stay')}${btn('leavehalo', 'Leave', 'alt')}`); }
-  if (!level) toast('Press back once more to leave Halo.');
-});
-
 // ---------- Chat
-// Text typed but not sent, per chat and for the open room. Only in memory, never stored.
-const unsent = {}, spot = () => view === 'room' ? 'room' : chatId;
-document.addEventListener('input', e => { if (e.target.id === 'msg') unsent[spot()] = e.target.value; });
 function chatHead() {
   if (view === 'room') { $('#nm').textContent = 'Open room'; $('#pic').innerHTML = roomPic(Math.min(4, 1 + S.room)); return; }
   const c = chat(); if (!c) return;
   const sig = JSON.stringify([c.level, c.my_offer, c.their_offer, c.friends, c.asked, c.asked_me, nameOf(c.other), c.other.photo_v, !!pic(c.other)]);
   if ($('#acts').dataset.sig === sig) return; $('#acts').dataset.sig = sig;
   $('#nm').textContent = nameOf(c.other); $('#pic').innerHTML = pane(1, c.level, pic(c.other));
-  $('#acts').innerHTML = `<button type="button" class="rv" data-a="reveal">${c.level > 3 ? 'All revealed' : c.their_offer > c.level && c.my_offer === c.level ? 'They offered to share' : `Reveal ${c.level} of 4`}</button><button type="button" data-a="friend">${c.friends ? 'Friends ✓' : c.asked_me ? 'Friend request' : c.asked ? 'Request sent' : 'Add friend'}</button>`;
+  $('#acts').innerHTML = `<button type="button" class="rv" data-a="reveal">${c.level > 3 ? 'All revealed' : c.their_offer > c.level && c.my_offer === c.level ? 'They offered to share' : `Reveal ${c.level} of 4`}</button><button type="button" data-a="friend">${c.friends ? 'Friends ✓' : c.asked ? 'Request sent' : c.asked_me ? 'Accept friend' : 'Add friend'}</button>`;
   if ($('#rs')) A.reveal();
   bubbles();
 }
-const wants = c => `${esc(nameOf(c.other))} wants to be friends`;
-const yesno = () => btn('befriend:1', 'Accept') + btn('befriend:0', 'Not now', 'alt');
-const askCard = c => c && view === 'chat' && c.asked_me && !c.friends ? `<div class="ask"><p><b>${wants(c)}.</b> Friends stay in your Chats with no time limit.</p><div>${yesno()}</div></div>` : '';
 function line(m) {
   const c = chat(), n = c ? nameOf(c.other) : '', [k, i] = m.body.split(':'), what = STEP[i - 1] ? STEP[i - 1].toLowerCase() : '';
   return k === 'offer' ? (c && i <= c.level ? '' : m.mine ? `You offered to share: ${what}. ${n} needs to offer too.` : `${n} offered to share: ${what}. Open Reveal to share yours.`)
-    : k === 'shared' ? `You've both shared: ${what}.` : k === 'friend_ask' ? (m.mine ? 'You sent a friend request.' : c && c.asked_me && !c.friends ? '' : `${n} wants to be friends.`) : k === 'friends' ? 'You\'re friends now, so this chat has no time limit.' : '';
+    : k === 'shared' ? `You've both shared: ${what}.` : k === 'friend_ask' ? (m.mine ? 'You sent a friend request.' : `${n} wants to be friends.`) : k === 'friends' ? 'You\'re friends now, so this chat has no time limit.' : '';
 }
 const risky = t => /whats\s?app|telegram|https?:|www\.|\b(money|bank|cash|crypto|bitcoin|gift ?cards?|loan)\b|(\d[\s().-]*){9,}|\S@\S+\.|\b[\w-]+\.(com|net|org|me|ly|io|app)\b/i.test(t);
 function bubbles() {
@@ -334,7 +258,7 @@ function bubbles() {
   // Messages from before encryption stay above the label, and anything unlocked after it is called out.
   const first = view === 'chat' ? msgs.findIndex(m => m.sealed || m.kind === 'lost') : -2, old = view === 'chat' && msgs.some((m, i) => m.kind === 'text' && !m.sealed && (first < 0 || i < first));
   const label = `<div class="m sys">🔒 ${old ? 'From here on, messages are' : 'Messages are'} end-to-end encrypted. Only the two of you can read them.</div>`;
-  b.innerHTML = (view === 'chat' ? old ? '<div class="m sys">These first messages were sent before encryption.</div>' : label : '') + (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map((m, i) => (old && i === first ? label : '') + (m.kind === 'lost' ? '<div class="m sys">This message can\'t be opened. One of you has reset your password since.</div>' : m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(clean(m.body))}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}${view === 'chat' && first >= 0 && i > first && !m.sealed ? '<div class="m warn"><b>This message wasn\'t encrypted</b>Don\'t rely on it being private.</div>' : ''}`)).join('') + (old && first < 0 ? label : '') + pending.map(p => `<div class="m me wait">${esc(clean(p))}</div>`).join('') + nudge() + askCard(chat());
+  b.innerHTML = (view === 'chat' ? old ? '<div class="m sys">These first messages were sent before encryption.</div>' : label : '') + (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map((m, i) => (old && i === first ? label : '') + (m.kind === 'lost' ? '<div class="m sys">This message can\'t be opened. One of you has reset your password since.</div>' : m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(clean(m.body))}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}${view === 'chat' && first >= 0 && i > first && !m.sealed ? '<div class="m warn"><b>This message wasn\'t encrypted</b>Don\'t rely on it being private.</div>' : ''}`)).join('') + (old && first < 0 ? label : '') + pending.map(p => `<div class="m me wait">${esc(clean(p))}</div>`).join('');
   if (low) b.scrollTop = b.scrollHeight;
   $('#ops').innerHTML = view === 'room' || msgs.some(m => m.mine && m.kind === 'text') || pending.length ? '' : OPEN.map((o, i) => `<button type="button" data-a="open:${i}">${o}</button>`).join('');
 }
@@ -345,9 +269,7 @@ const readable = (list, id) => Promise.all(list.map(async m => {
 }));
 let fetching = null, refetch = false;
 // If something new arrives while a fetch is under way, it fetches once more, so no message waits for the next refresh.
-// A chat isn't read while Halo is out of sight, or the other person's messages would count as read and not notify.
 function pull() {
-  if (document.hidden && view === 'chat') return Promise.resolve();
   if (fetching) { refetch = true; return fetching; }
   fetching = (async () => {
     do {
@@ -363,11 +285,7 @@ function pull() {
   })().finally(() => { fetching = null; });
   return fetching;
 }
-// back: the screen that Back leads to. By default, the list if it was opened there, otherwise Nearby.
-function openChat(id, back) {
-  if (back) from = back; else if (view !== 'chat' && view !== 'over') from = view === 'chats' ? 'chats' : 'near';
-  hush(); chatId = id; msgs = []; lastId = 0; pending = []; const c = chat(); if (!c) return go('chats'); go(c.over ? 'over' : 'chat'); if (!c.over) pull().catch(oops);
-}
+function openChat(id) { chatId = id; msgs = []; lastId = 0; pending = []; const c = chat(); if (!c) return go('chats'); go(c.over ? 'over' : 'chat'); if (!c.over) pull().catch(oops); }
 let sending = Promise.resolve();
 async function sealed(id, words) {
   const c = S.chats.find(x => x.id === id); if (!c) throw { code: 'no_chat' }; if (!c.other.pub) throw { code: 'no_pub' };
@@ -376,11 +294,11 @@ async function sealed(id, words) {
 function send(text) {
   text = text.trim(); if (!text) return;
   if (clean(text) !== text) { toast('Keep it kind. Halo hides abusive words.'); }
-  const v = view, id = chatId, at = spot(), who = Server.id; pending.push(text); bubbles(); $('#msgs').scrollTop = 1e9;
+  const v = view, id = chatId; pending.push(text); bubbles(); $('#msgs').scrollTop = 1e9;
   sending = sending.then(async () => {
     try { await (v === 'room' ? Server.call('room_send', { p_body: text }) : sealed(id, text)); }
-    catch (e) { if (Server.id === who && !unsent[at]) { unsent[at] = text; if (view === v && chatId === id) $('#msg').value = text; } oops(e); }
-    finally { const n = pending.indexOf(text); if (view === v && chatId === id && n >= 0) { pending.splice(n, 1); await pull().catch(() => {}); bubbles(); } }
+    catch (e) { if (view === v && chatId === id) { const i = $('#msg'); if (i && !i.value) i.value = text; } oops(e); }
+    finally { const at = pending.indexOf(text); if (view === v && chatId === id && at >= 0) { pending.splice(at, 1); await pull().catch(() => {}); bubbles(); } }
   });
 }
 
@@ -395,7 +313,7 @@ function sync() {
       const before = S, who = Server.id, s = await Server.call('halo_state', { p_visible: !document.hidden });
       if (!Server.signedIn || Server.id !== who || locked) return;
       skew = s.now ? Date.parse(s.now) - Date.now() : skew; S = s;
-      if (s.member && s.me.pub !== Secret.pub) { await notifyOff(); if (Server.id !== who) return; Server.signOut(); toast('Sign in again to open your encrypted chats.'); return; }
+      if (s.member && s.me.pub !== Secret.pub) { Server.signOut(); toast('Sign in again to open your encrypted chats.'); return; }
       if (!s.member) { const v = s.removed ? 'removed' : 'join', changed = before && before.need_id !== s.need_id && !idv; if (view !== v || changed) { close(); chatId = null; view = v; draw(); } continue; }
       if (!Server.connected) Server.live(true);
       react(before && before.member ? before : null);
@@ -407,18 +325,14 @@ function sync() {
 // Shown only when the password was typed a moment ago. Once it's closed or a few minutes old, the password is needed again.
 function offerLock() { sheet(`<h2>Skip the password next time?</h2><p>Unlock Halo with your fingerprint, face or screen lock. Your phone does the checking, and your password is never saved.</p>${btn('bio', 'Turn it on')}${btn('close', 'Not now', 'alt')}`); lockUntil = Date.now() + 3e5; }
 function react(before) {
-  for (const k in unsent) if (k !== 'room' && !S.chats.some(c => c.id === k)) delete unsent[k];
   if (!prepared) prepared = prepare();
   const fresh = S.chats.find(c => c.ends_at && !c.over && before && !before.chats.some(b => b.id === c.id));
   if (['load', 'offline', 'join', 'removed', 'welcome', 'signin', 'signup', 'forgot', 'reset'].includes(view)) {
-    go(S.me.live_until ? 'near' : 'mood'); if (toChats) { offer = 0; return news(); }
+    go(S.me.live_until ? 'near' : 'mood');
     if (Date.now() - offer < 3e5 && bio && !Lock.on(S.me.id)) offerLock();
     offer = 0; return;
   }
-  if (toChats && !document.hidden && !saving && !$('#idc') && news()) return;
-  // Nothing moves while "Leave Halo?" is open. The chat opens if they stay.
-  if (fresh && $('#bye')) held = fresh.id;
-  else if (fresh && view !== 'chat') { openChat(fresh.id); toast(fresh.other.alias + ' is here. Say hello.'); return; }
+  if (fresh && view !== 'chat') { openChat(fresh.id); toast(fresh.other.alias + ' is here. Say hello.'); return; }
   if (fresh) toast(fresh.other.alias + ' started a chat with you.');
   if (view === 'chat' || view === 'over') {
     const c = chat();
@@ -438,7 +352,7 @@ function react(before) {
   if ($('#ws') && !S.outgoing.some(w => w.to === $('#ws').dataset.to)) close();
   tabs(); bar();
 }
-function oops(e) { if (e.code === 'signed_out') return; if (['no_chat', 'chat_over', 'not_live', 'not_member', 'they_asked', 'no_request'].includes(e.code)) sync().catch(() => {}); toast(say(e)); }
+function oops(e) { if (e.code === 'signed_out') return; if (['no_chat', 'chat_over', 'not_live', 'not_member'].includes(e.code)) sync().catch(() => {}); toast(say(e)); }
 const wait = () => sentTo === resetTo ? Math.ceil((sentAt + 60000 - Date.now()) / 1000) : 0;
 const sentLine = () => (sentTo === resetTo ? `If <b>${esc(resetTo)}</b> has a Halo account, we've sent it a code.` : `Type the newest code sent to <b>${esc(resetTo)}</b>.`) + ' Check your spam folder too. If nothing arrives in a few minutes, try again in an hour.';
 const sendCode = async () => { const to = resetTo; await Server.sendReset(to); sentTo = to; sentAt = Date.now(); };
@@ -462,11 +376,11 @@ setInterval(() => {
 }, 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) away = Date.now(); else if (away && Date.now() - away > 3e5 && S && S.member && Lock.on(S.me.id) && !$('#idc')) { A.lock(); A.unlock(); }
-  if (!document.hidden && Server.signedIn) { lastSync = Date.now(); sync().catch(() => {}); if (view === 'chat') hush(); } });
+  if (!document.hidden && Server.signedIn) { lastSync = Date.now(); sync().catch(() => {}); } });
 addEventListener('online', () => Server.signedIn && sync().catch(() => {}));
 addEventListener('resize', () => { if (view === 'map') drawMap(); const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; });
 Server.onPing = () => { lastSync = Date.now(); sync().catch(() => {}); };
-Server.onOut = () => { notifyOff(); subKnown = false; held = null; for (const k in unsent) delete unsent[k]; S = null; busy = false; locked = false; offer = 0; Lock.off(); idv = null; form = {}; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
+Server.onOut = () => { S = null; busy = false; locked = false; offer = 0; Lock.off(); idv = null; form = {}; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
 
 // ---------- Taps
 // Runs one server action at a time, then refreshes.
@@ -478,12 +392,11 @@ async function act(name, args, done) {
 const PLACE = () => new Promise(r => { if (!navigator.geolocation) return r(null); navigator.geolocation.getCurrentPosition(p => r(p.coords), () => r(null), { maximumAge: 6e5, timeout: 10000 }); });
 const save = (same = S.me.same_only) => ({ p_interests: $('#m-int').value, p_first: S.me.checked ? S.me.first : $('#m-first').value, p_full: S.me.checked ? S.me.full : $('#m-full').value, p_same_only: same });
 const A = {
-  go, close: dismiss,
+  go, close,
   retry: () => start(),
   pick(id, v) { $('#' + id).value = v; document.querySelectorAll(`[data-a^="pick:${id}:"]`).forEach(b => { const on = b.dataset.a.endsWith(':' + v); b.setAttribute('aria-checked', on); b.setAttribute('aria-pressed', on); }); },
   mood(k) { newMood = k; draw(); }, mins(n) { mins = +n; draw(); },
-  async bell() { if (busy) return; if (notified()) { await notifyOff(); await sync().catch(() => {}); bells(); toast('Notifications are off.'); } else await notifyOn(); },
-  nonudge() { try { localStorage.setItem(NUDGE, 'no'); } catch {} bubbles(); },
+  async bell() { if (busy) return; if (notified()) { await notifyOff(); await sync().catch(() => {}); draw(); toast('Notifications are off.'); } else await notifyOn(); },
   nohelp: () => sheet(`<h2>${CAN ? 'Notifications are blocked' : 'One step first'}</h2>${CAN ? '<p>Your phone is blocking notifications for Halo. Turn them on in your phone\'s settings, under Halo or your browser, then try again.</p>' : IOS && !HOMED ? '<p>iPhones allow notifications only for apps on the Home Screen.</p><p>In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open Halo from its new icon, sign in again, and switch this on there.</p><p class="s">Needs iOS 16.4 or later.</p>' : '<p>This browser doesn\'t support notifications. On Android, try Chrome. On iPhone, update to iOS 16.4 or later.</p>'}${btn('close', 'OK')}`),
   all() { picked.clear(); if (view === 'near') draw(); else go('near'); },
   find() { mapMode = 'find'; region = picked.size ? UaeMap.AREA[[...picked][0]].region : region || (myArea ? UaeMap.AREA[myArea].region : ''); go('map'); },
@@ -537,8 +450,8 @@ const A = {
   open: i => send(OPEN[i]),
   leave() {
     if (view === 'room') return go('near');
-    const c = chat(); if (!c || !c.ends_at) return go(from);
-    sheet(`<h2>Leave this chat?</h2><p>You can step out and come back while there's time left, or end it for both of you.</p>${btn('go:' + from, 'Step out')}${btn('end', 'End the chat', 'alt')}${btn('close', 'Stay', 'alt')}`);
+    const c = chat(); if (!c || !c.ends_at) return go('chats');
+    sheet(`<h2>Leave this chat?</h2><p>You can step out and come back while there's time left, or end it for both of you.</p>${btn('go:chats', 'Step out')}${btn('end', 'End the chat', 'alt')}${btn('close', 'Stay', 'alt')}`);
   },
   end() { const id = chatId; close(); act('leave_chat', { p_chat: id }, () => { if (view === 'chat' || view === 'over') go('chats'); }); },
   more() {
@@ -558,12 +471,9 @@ const A = {
     const c = chat(), n = esc(nameOf(c.other));
     if (c.friends) return sheet(`<h2>You and ${n} are friends</h2><p>${n} stays in your Chats, with no time limit.</p>${btn('close', 'Back to chat')}${btn('unfriend', 'Remove friend', 'alt')}`);
     if (c.level < 4) return sheet(`<div class="big" style="width:120px">${pane(1, c.level, pic(c.other))}</div><h2>You can't add ${n} yet</h2><p>Friends need to know who each other are. You've both shared ${c.level} of 4 details. Still hidden: <b>${STEP.slice(c.level).join(', ').toLowerCase()}</b>.</p>${btn('reveal', 'Go to reveal')}${btn('close', 'Not now', 'alt')}`);
-    if (c.asked_me) return sheet(`<h2>${wants(c)}</h2><p>Friends stay in your Chats with no time limit.</p>${yesno()}`);
     if (c.asked) return toast('Waiting for them to accept.');
-    sheet(`<h2>Send ${n} a friend request?</h2><p>Friends stay in your Chats with no time limit. You become friends only if they accept.</p>${btn('befriendask', 'Send request')}${btn('close', 'Cancel', 'alt')}`);
+    act('add_friend', { p_chat: chatId });
   },
-  befriendask() { if (busy) return; const id = chatId; close(); act('add_friend', { p_chat: id }); },
-  befriend(y) { if (busy) return; const id = chatId; close(); act('answer_friend', { p_chat: id, p_yes: y === '1' }, () => { if (y !== '1') toast('They won\'t be told.'); }); },
   unfriend: () => act('remove_friend', { p_chat: chatId }, close),
   keep(y) { const id = chatId; act('keep_talking', { p_chat: id, p_yes: y === '1' }, () => { const c = S.chats.find(x => x.id === id); if (c && !c.over) return openChat(id); go('near'); toast(y === '1' ? 'If they say yes too, they\'ll appear in Chats.' : 'Done. They won\'t be told.'); }); },
   same() { if (S.me.gender === 'Other') return toast('This filter works only for the Woman and Man options.'); act('update_me', save(!S.me.same_only), draw); },
@@ -582,7 +492,6 @@ const A = {
   },
   signout: async () => { Lock.cancel(); await notifyOff(); Server.signOut(); },
   askdelete: () => sheet(`<h2>Delete your account?</h2><p>This erases your details, photo, chats and friends straight away. It can't be undone.</p><p class="s">If someone has reported you, the host keeps that report and your alias.</p>${btn('delete', 'Delete my account')}${btn('close', 'Keep it', 'alt')}`),
-  leavehalo() { window.close(); setTimeout(() => { if ($('#bye')) toast('Press back once more to leave.'); }, 400); },
   async delete() { try { const x = sub; await Server.call('delete_me'); sub = null; if (x) x.unsubscribe().catch(() => {}); Server.forget(); toast('Your account is deleted.'); } catch (e) { oops(e); } },
   async host() { try { H = await Server.call('host_view'); view = 'host'; draw(); } catch (e) { oops(e); } },
   askremove: (id, n) => sheet(`<h2>Remove ${esc(n)}?</h2><p>They lose access straight away, and their chats are deleted.</p>${btn('remove:' + esc(id), 'Remove ' + esc(n))}${btn('close', 'Cancel', 'alt')}`),
@@ -620,7 +529,7 @@ const F = {
     if (!$('#j-adult').checked) throw { text: 'Halo is for people 18 and over. Tick the box to confirm.' };
     await Server.call('join_halo', { p_code: invite(), p_alias: $('#j-alias').value, p_gender: d.gender, p_age: d.age, p_interests: $('#j-int').value, p_first: d.first, p_full: d.full, p_adult: true, p_checked: !!idv });
     idv = null; form = {};
-    if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
+    if (location.hash) history.replaceState(null, '', location.pathname);
     await sync();
   },
   async live() {
@@ -634,7 +543,7 @@ const F = {
 function freeze(on) { saving = on; $('#view').inert = $('#tabs').inert = on || !$('#sheet').hidden; $('#view').classList.toggle('saving', on); }
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target.dataset.f;
-  if (f === 'send') { const i = $('#msg'), t = i.value; i.value = ''; delete unsent[spot()]; i.focus(); send(t); return; }
+  if (f === 'send') { const i = $('#msg'), t = i.value; i.value = ''; i.focus(); send(t); return; }
   const b = e.target.querySelector('button.btn:not([type=button])'), err = $('#err'); if (busy) return; busy = true; if (b) b.disabled = true; if (['reset', 'password', 'addlock'].includes(f)) freeze(true); if (err) err.textContent = '';
   try { await F[f](); } catch (x) { const el = $('#err'); if (el) { el.textContent = x.text || say(x); el.scrollIntoView({ block: 'center' }); } } finally { busy = false; if (b) b.disabled = false; if (saving) freeze(false); }
 });
@@ -649,11 +558,9 @@ document.addEventListener('change', async e => {
     act('set_photo', { p_photo: d }, () => { PICS[S.me.photo_v] = d; const e = $('#pho'); if (e) e.outerHTML = `<img class="pho" id="pho" src="${d}" alt="Your photo">`; toast('Photo saved.'); });
   } catch { toast('That picture couldn\'t be opened. Try another.'); } finally { URL.revokeObjectURL(u); }
 });
-document.addEventListener('click', e => { if (e.target.id === 'sheet') return dismiss(); const m = e.target.closest('#map'); if (m && m.pick) { const b = m.getBoundingClientRect(), p = m.pick(e.clientX - b.left, e.clientY - b.top); if (p.region) A.part(p.region); else if (p.area) A.area(p.area); return; } const b = e.target.closest('[data-a]'); if (!b || b.disabled || saving) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
-// After the tap itself has been handled.
-for (const k of ['click', 'submit']) document.addEventListener(k, e => { if (e.isTrusted) { tapped = true; settle(); } });
+document.addEventListener('click', e => { if (e.target.id === 'sheet') return close(); const m = e.target.closest('#map'); if (m && m.pick) { const b = m.getBoundingClientRect(), p = m.pick(e.clientX - b.left, e.clientY - b.top); if (p.region) A.part(p.region); else if (p.area) A.area(p.area); return; } const b = e.target.closest('[data-a]'); if (!b || b.disabled || saving) return; const [a, ...x] = b.dataset.a.split(':'); A[a](...x); });
 document.addEventListener('keydown', e => {
-  if ($('#sheet').hidden) return; if (e.key === 'Escape') return dismiss(); if (e.key !== 'Tab') return;
+  if ($('#sheet').hidden) return; if (e.key === 'Escape') return close(); if (e.key !== 'Tab') return;
   const f = [...document.querySelectorAll('.sh button:not(:disabled),.sh a')], d = document.activeElement;
   if (e.shiftKey ? d === f[0] || d === $('.sh') : d === f[f.length - 1]) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
 });
@@ -681,7 +588,7 @@ async function start() {
 }
 async function begin() {
   view = 'load'; draw();
-  if (!await Secret.load(Server.id)) { await notifyOff(); Server.signOut(); view = 'signin'; draw(); toast('Sign in once more to turn on encrypted chats.'); return; }
+  if (!await Secret.load(Server.id)) { Server.signOut(); view = 'signin'; draw(); toast('Sign in once more to turn on encrypted chats.'); return; }
   try { await sync(); } catch (e) { if (Server.signedIn) { view = 'offline'; draw(); } }
 }
 start();

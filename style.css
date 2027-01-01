@@ -137,6 +137,3 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 18px}d
 .slim{padding:10px 14px;border-radius:18px}.on{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}.on b{color:var(--ink)}.on i{width:9px;height:9px;border-radius:50%;background:#1faa59;flex:none}.pillb{background:var(--paper);border-radius:22px;padding:0 16px;font-weight:600;font-size:14px}.row b{font-weight:600}
 .tank,.mast{display:none}.bld{border-radius:26px 26px 0 0;padding:20px 20px 0;margin:22px 20px 0}.bld::before{display:none}.w svg{border-radius:14px 14px 6px 6px}
 #idc h2:focus{outline:0}
-/* friend request and notification line in a chat */
-.ask,.nudge{align-self:stretch;flex:none;background:var(--paper);border-radius:20px}.ask{border:2px solid var(--act);padding:14px;display:grid;gap:12px}.ask b{font-weight:700}.ask div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ask .btn{padding:8px 10px;min-height:46px}
-.nudge{display:flex;align-items:center;border:1px solid var(--line);padding:2px 4px 2px 14px;font-size:14px}.nudge .g{flex:1}.nudge .x{width:44px;color:var(--soft)}
