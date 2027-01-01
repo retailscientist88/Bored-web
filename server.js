@@ -36,7 +36,11 @@ window.Server = (() => {
     refreshing = (navigator.locks ? navigator.locks.request('halo-refresh', run) : run()).finally(() => { refreshing = null; });
     return refreshing;
   }
-  function out() { store(null); live(false); onOut(); }
+  // Signing in also opens the chat keys. Without them nothing could be read, so it's both or neither.
+  // Until the keys are open this doesn't count as signed in, so nothing else starts early.
+  let entering = false;
+  async function enter(d, password) { entering = true; try { keep(d); await Secret.unlock(session.id, password, call); } catch (e) { store(null); throw e; } finally { entering = false; } }
+  function out() { store(null); Secret.forget(); live(false); onOut(); }
 
   async function call(name, args) {
     if (!session) throw new Fail('signed_out', 401);
@@ -87,10 +91,10 @@ window.Server = (() => {
 
   return {
     ready: !!(url && key), call, live,
-    get signedIn() { return !!session; }, get connected() { return joined; },
+    get signedIn() { return !!session && !entering; }, get id() { return session && session.id; }, get connected() { return joined; },
     set onPing(f) { onPing = f; }, set onOut(f) { onOut = f; },
-    async signUp(email, password) { const d = await post('/auth/v1/signup', { email, password }); if (!d.access_token) throw new Fail('confirm_on', 400); keep(d); },
-    async signIn(email, password) { keep(await post('/auth/v1/token?grant_type=password', { email, password })); },
+    async signUp(email, password) { const d = await post('/auth/v1/signup', { email, password }); if (!d.access_token) throw new Fail('confirm_on', 400); await enter(d, password); },
+    async signIn(email, password) { await enter(await post('/auth/v1/token?grant_type=password', { email, password }), password); },
     async signOut() { const t = session && session.access; if (t) post('/auth/v1/logout?scope=local', {}, t).catch(() => {}); out(); },
     forget: out
   };

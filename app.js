@@ -5,6 +5,8 @@ const MOOD = { bored: 'Bored', vent: 'Need to vent', laugh: 'Want a laugh', comp
 const AGES = ['18–24', '25–29', '30–34', '35–39', '40–44', '45–49', '50–54', '55–59', '60+'];
 const STEP = ['Interests', 'First name', 'Photo', 'Full name'];
 const OPEN = ['What made you smile today?', 'Tea or coffee, and why?', 'Two truths and a lie. You start?'];
+const seal = o => o.checked ? '<span class="tag ok">✓ ID checked</span>' : '';
+const details = o => `<div class="card"><dl><dt>Name</dt><dd>${esc(o.full)}</dd><dt>Gender</dt><dd>${esc(o.gender)}</dd><dt>Age range</dt><dd>${esc(o.age)}</dd></dl><p class="s">From your ID, so these can't be edited.</p></div>`;
 const areaName = id => (UaeMap.AREA[id] || {}).name || '';
 const SAY = {
   offline: 'No connection. Check your internet and try again.', slow_down: 'That\'s a lot at once. Wait a moment and try again.',
@@ -13,14 +15,15 @@ const SAY = {
   confirm_on: 'The host needs to turn off email confirmation on the server.', signup_disabled: 'New accounts are switched off on the server.', over_request_rate_limit: 'Too many tries. Wait a few minutes.',
   bad_code: 'That invite code isn\'t valid, or it\'s been used up. Ask your host for a new one.', alias_taken: 'Someone already uses that alias. Try another.',
   adults_only: 'Halo is for people 18 and over.', not_available: 'They\'ve just become unavailable.', wave_gone: 'That wave has faded.', chat_over: 'Time\'s up for this chat.',
-  no_chat: 'This chat has ended.', not_live: 'Your light has gone off.', not_revealed: 'You both need to share all four details first.', need_photo: 'Add a photo first, under You.'
+  no_chat: 'This chat has ended.', not_live: 'Your light has gone off.', not_revealed: 'You both need to share all four details first.', need_photo: 'Add a photo first, under You.',
+  need_id: 'Check your ID first. It\'s under You.', already_checked: 'Your ID is already checked.', check_yours: 'Check your own ID first, so you know it works.', no_store: 'This browser won\'t let Halo keep your chat key. Leave private browsing, or try another browser.', bad_words: 'Choose an alias without abusive words.', no_pub: 'They need to open the new version of Halo before you can message them.', not_encrypted: 'Close Halo fully and open it again to get the latest version.'
 };
 const say = e => SAY[e && e.code] || (/check constraint|too long/.test(e && e.message) ? 'Something there is too long or not allowed.' : 'Something went wrong. Try again.');
 
 let S = null;                          // the latest answer from the server
 let skew = 0;                          // server clock minus this phone's clock
 let view = 'load', chatId = null, shown = null, drawn = '';
-let draft = '', msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, myArea = '', picked = new Set(), mapMode = 'find', region = '', pinned = '', busy = false;
+let draft = '', msgs = [], lastId = 0, pending = [], newMood = '', mins = 45, myArea = '', picked = new Set(), mapMode = 'find', region = '', pinned = '', busy = false, idv = null, form = {}, locked = false, bio = false, offer = false, away = 0;
 let theme = '';
 try { theme = localStorage.getItem('halo-theme') || ''; myArea = localStorage.getItem('halo-area') || ''; if (!UaeMap.AREA[myArea]) myArea = ''; } catch {}
 const now = () => Date.now() + skew;
@@ -74,7 +77,7 @@ async function notifyOn() {
   } catch (e) { sub = null; e.code ? oops(typeof e.code === 'string' ? e : {}) : toast('Your browser couldn\'t turn on notifications.'); }
 }
 async function notifyOff() { const x = sub; sub = null; if (x) { try { await Server.call('push_off', { p_endpoint: x.endpoint }); } catch {} try { await x.unsubscribe(); } catch {} } }
-const bell = () => `<div class="row"><span class="g"><b id="lb">Notify me when someone waves</b><br><span class="s">${notified() ? 'You can lock your phone. You\'ll stay visible while your light is on.' : 'Without this, you disappear 90 seconds after leaving Halo.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${notified()}" aria-labelledby="lb" data-a="bell"></button></div>`;
+const bell = () => `<div class="row card slim"><span class="g"><b id="lb">Notify me when someone waves</b><br><span class="s">${notified() ? 'You can lock your phone. You\'ll stay visible while your light is on.' : 'Stay visible after you leave Halo.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${notified()}" aria-labelledby="lb" data-a="bell"></button></div>`;
 
 // ---------- Drawing
 const root = document.documentElement, night = matchMedia('(prefers-color-scheme:dark)');
@@ -84,7 +87,7 @@ night.addEventListener('change', paint); paint();
 const safePhoto = p => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p || '') ? p : '';
 function pane(lit, level = 0, photo = '') {
   const h = [42, 34, 26, 0, 0][level], pic = level > 2 && safePhoto(photo);
-  return `<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="${lit ? '#ffd35c' : 'var(--off)'}"/>${lit ? `<circle cx="82" cy="60" r="26" fill="#ffe69a"/>${pic ? `<image href="${pic}" width="100" height="100" preserveAspectRatio="xMidYMid slice"/>` : '<g fill="#d9772b"><path d="M18 100q2-26 32-26t32 26z"/><ellipse cx="50" cy="54" rx="16" ry="19"/></g>'}<rect width="100" height="${h}" fill="#ff8f80"/>${[12, 24, 36].filter(y => y < h).map(y => `<path d="M0 ${y}h100" stroke="#f07565" stroke-width="2"/>`).join('')}` : '<path d="M50 0v100M0 46h100" stroke="var(--wall)" stroke-width="4"/>'}<rect x="2" y="2" width="96" height="96" fill="none" stroke="var(--frame)" stroke-width="4"/></svg>`;
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="${lit ? '#ffd35c' : 'var(--off)'}"/>${lit ? `<circle cx="82" cy="60" r="26" fill="#ffe69a"/>${pic ? `<image href="${pic}" width="100" height="100" preserveAspectRatio="xMidYMid slice"/>` : '<g fill="#d9772b"><path d="M18 100q2-26 32-26t32 26z"/><ellipse cx="50" cy="54" rx="16" ry="19"/></g>'}<rect width="100" height="${h}" fill="#ff8f80"/>${[12, 24, 36].filter(y => y < h).map(y => `<path d="M0 ${y}h100" stroke="#f07565" stroke-width="2"/>`).join('')}` : '<path d="M50 0v100M0 46h100" stroke="#8d82ff55" stroke-width="3"/>'}<rect x="2" y="2" width="96" height="96" fill="none" stroke="var(--frame)" stroke-width="4"/></svg>`;
 }
 const roomPic = n => `<svg viewBox="0 0 220 88" aria-hidden="true"><rect width="220" height="88" fill="${n ? '#ffd35c' : 'var(--off)'}"/>${n ? '<circle cx="110" cy="20" r="34" fill="#ffe69a"/>' + [36, 84, 134, 184].slice(0, n).map((x, i) => `<g fill="${['#d9772b', '#c4621f', '#e58a3c', '#c4621f'][i]}"><circle cx="${x}" cy="46" r="12"/><path d="M${x - 21} 88q2-26 21-26t21 26z"/></g>`).join('') + '<path d="M110 0v14" stroke="#2a1fa8" stroke-width="3"/><path d="M96 24q0-12 14-12t14 12z" fill="#ff6f5e"/>' : ''}<rect x="2" y="2" width="216" height="84" fill="none" stroke="var(--frame)" stroke-width="4"/></svg>`;
 const FACE = { bored: ['#bfe3ff', '<path d="M20 26h8M36 26h8M22 42h20"/>'], vent: ['#ffb0a3', '<path d="M18 22l9 4M46 22l-9 4"/><ellipse cx="32" cy="42" rx="7" ry="6" fill="#17132b"/>'], laugh: ['#ffcf4d', '<path d="M18 27q5-7 10 0M36 27q5-7 10 0"/><path d="M20 37h24q-2 13-12 13t-12-13z" fill="#17132b"/>'], company: ['#d9d2ff', '<path d="M23 24v3M41 24v3M21 38q11 10 22 0"/>'] };
@@ -115,6 +118,7 @@ const LOGO = '<h1 class="logo"><img class="day" src="icons/logo.svg" alt="Halo">
 const V = {
   load: () => `<div class="pad" style="justify-content:center;align-items:center">${LOGO}<p>Opening…</p></div>`,
   nowhere: () => '<div class="pad"><h1>Halo isn\'t connected yet</h1><p>The host still needs to connect this page to a server.</p></div>',
+  locked: () => `<div class="pad" style="justify-content:center;align-items:center;text-align:center">${LOGO}<h2>Halo is locked</h2><p>Use your fingerprint, face or screen lock.</p><div style="width:100%;display:grid;gap:8px">${btn('unlock', 'Unlock')}${btn('signout', 'Sign in with password', 'alt')}</div></div>`,
   offline: () => `<div class="pad"><h2>Can't reach Halo</h2><p>Check your internet connection.</p>${btn('retry', 'Try again')}</div>`,
   removed: () => `<div class="pad"><h2>You no longer have access</h2><p>The host has removed this account. Contact them if you think that's a mistake.</p>${btn('signout', 'Sign out', 'alt')}</div>`,
   welcome: () => `<div class="pad" style="flex:none;padding-bottom:26px">${LOGO}<h2 class="lead">Someone nearby is free to talk right now</h2><p>A private place for friends, by invite only. Stay anonymous for as long as you like.</p>${btn('go:signup', 'I have an invite')}${btn('go:signin', 'Sign in', 'alt')}</div>${building([1, 2, 3], 0)}`,
@@ -123,16 +127,16 @@ const V = {
   join: () => `<form class="pad" data-f="join"><img src="icons/mark.svg" alt="" style="width:64px"><h2>Set up your window</h2><p>Others first see only your alias, gender and age range.</p>
 ${field('j-code', 'Invite code', `required maxlength="16" autocapitalize="characters" autocomplete="off" value="${esc(invite())}"`)}
 ${field('j-alias', 'Alias', 'required minlength="2" maxlength="14" autocomplete="off"', 'Don\'t use your real name.')}
-<div class="f"><span class="lab" id="lg">Gender</span><div class="seg" role="radiogroup" aria-labelledby="lg">${['Woman', 'Man', 'Other'].map(g => `<button type="button" role="radio" aria-checked="false" data-a="pick:j-gender:${g}">${g}</button>`).join('')}</div><input type="hidden" id="j-gender"></div>
-<div class="f"><label for="j-age">Age range</label><select class="field" id="j-age" required><option value="">Choose</option>${AGES.map(a => `<option>${a}</option>`).join('')}</select></div>
+${idv ? details(idv) + '<button type="button" class="link" data-a="idcheck" style="align-self:start">Scan again</button>' : `<div class="card" style="display:grid;gap:12px"><div><h3>Check your ID</h3><p class="s">${S.need_id ? 'Halo takes your name, gender and age range from your national ID.' : 'Scan your national ID to fill in your name, gender and age range. Your host will need everyone to do this soon.'} The pictures never leave your phone.</p></div>${btn('idcheck', 'Scan my ID')}</div>`}
+${idv || S.need_id ? '' : `<div class="f"><span class="lab" id="lg">Gender</span><div class="seg" role="radiogroup" aria-labelledby="lg">${['Woman', 'Man', 'Other'].map(g => `<button type="button" role="radio" aria-checked="false" data-a="pick:j-gender:${g}">${g}</button>`).join('')}</div><input type="hidden" id="j-gender"></div>
+<div class="f"><label for="j-age">Age range</label><select class="field" id="j-age" required><option value="">Choose</option>${AGES.map(a => `<option>${a}</option>`).join('')}</select></div>`}
 <h3>Hidden until you both agree to share</h3>
 ${field('j-int', 'Interests', 'required maxlength="120" placeholder="Hiking, jazz, crosswords"')}
-${field('j-first', 'First name', 'required maxlength="40" autocomplete="given-name"')}
-${field('j-full', 'Full name', 'required maxlength="80" autocomplete="name"')}
+${idv || S.need_id ? '' : field('j-first', 'First name', 'required maxlength="40" autocomplete="given-name"') + field('j-full', 'Full name', 'required maxlength="80" autocomplete="name"')}
 <label class="check"><input type="checkbox" id="j-adult"> <span>I'm 18 or over, and these details are true.</span></label>
-<p class="s">Nobody checks these against an ID, so treat other people's details as what they've told you. Whoever runs this server could technically read what's stored on it, including chats.</p>
-<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">Join Halo</button></div><button type="button" class="link" data-a="signout">Sign out</button></form>`,
-  mood: () => `<form class="pad" data-f="live"><h2>How are you, ${esc(S.me.alias)}?</h2><div class="moods">${Object.keys(MOOD).map(k => `<button type="button" class="mood" data-a="mood:${k}" aria-pressed="${newMood === k}">${moodPic(k)}${MOOD[k]}</button>`).join('')}</div>
+<p class="s">One-to-one chats are end-to-end encrypted: only the two of you can read them. Whoever runs this server could technically see the rest, such as names, photos and the open room.</p>
+<p class="err" id="err" role="alert"></p><div class="end"><button class="btn" ${S.need_id && !idv ? 'disabled' : ''}>Join Halo</button></div><button type="button" class="link" data-a="signout">Sign out</button></form>`,
+  mood: () => S.need_id && !S.me.checked ? `<div class="pad"><h2>Check your ID to go on</h2><p>Your host now asks everyone to scan their national ID and take a selfie. It takes about a minute.</p><p>Your name, gender and age range will come from the card. The pictures never leave your phone.</p><div class="end">${btn('idcheck', 'Scan my ID')}</div></div>` : `<form class="pad" data-f="live"><h2>How are you, ${esc(S.me.alias)}?</h2><div class="moods">${Object.keys(MOOD).map(k => `<button type="button" class="mood" data-a="mood:${k}" aria-pressed="${newMood === k}">${moodPic(k)}${MOOD[k]}</button>`).join('')}</div>
 <div class="f"><label for="l-note">A line for others to see (optional)</label><input class="field" id="l-note" value="${esc(draft)}" maxlength="90" autocomplete="off" placeholder="On my third cup of tea"></div>
 <div class="f"><span class="lab">Keep my light on for</span><div class="seg">${[30, 45, 60].map(n => `<button type="button" data-a="mins:${n}" aria-pressed="${mins === n}">${n} min</button>`).join('')}</div></div>
 ${bell()}
@@ -141,8 +145,8 @@ ${bell()}
 <p class="err" id="err" role="alert"></p><div class="end"><button class="btn" ${newMood ? '' : 'disabled'}>Switch my light on</button></div></form>`,
   near: () => {
     const l = people();
-    return `<div class="pad" style="flex:none;gap:10px;padding-bottom:34px"><div class="row"><h2 class="g">${l.length ? plural(l.length, 'person is', 'people are') + ' free to talk' : picked.size ? 'Nobody here yet' : 'Nobody else is on yet'}</h2><button type="button" class="link" data-a="dark">Go dark</button></div>
-<p>${l.length ? 'Tap a lit window.' : picked.size ? 'Nobody in ' + (picked.size === 1 ? 'that area' : 'those areas') + ' right now. Try others, or Everyone.' : notified() ? 'You can lock your phone. We\'ll notify you when someone waves.' : 'Leave Halo open and they\'ll appear here.'} Your light is on for <b id="tm"></b>.</p>${notified() ? '' : bell()}<div class="seg"><button type="button" data-a="all" aria-pressed="${!picked.size}">Everyone</button><button type="button" data-a="find" aria-pressed="${!!picked.size}">${picked.size === 1 ? esc(areaName([...picked][0])) : picked.size ? picked.size + ' areas' : 'Find on map'}</button></div></div>${building(l, 1)}`;
+    return `<div class="pad" style="flex:none;gap:10px;padding-bottom:34px"><div class="row"><span class="on g"><i></i>Your light is on for <b id="tm"></b></span><button type="button" class="pillb" data-a="dark">Go dark</button></div>
+<div><h2>${l.length ? plural(l.length, 'person is', 'people are') + ' free to talk' : picked.size ? 'Nobody here yet' : 'Nobody else is on yet'}</h2><p class="s">${l.length ? 'Tap a lit window.' : picked.size ? 'Nobody in ' + (picked.size === 1 ? 'that area' : 'those areas') + ' right now. Try others, or Everyone.' : notified() ? 'You can lock your phone. We\'ll notify you when someone waves.' : 'They\'ll appear here as they join.'}</p></div>${notified() ? '' : bell()}<div class="seg"><button type="button" data-a="all" aria-pressed="${!picked.size}">Everyone</button><button type="button" data-a="find" aria-pressed="${!!picked.size}">${picked.size === 1 ? esc(areaName([...picked][0])) : picked.size ? picked.size + ' areas' : 'Find on map'}</button></div></div>${building(l, 1)}`;
   },
   map: () => {
     const pin = mapMode === 'pin', n = counts(), on = pin ? new Set(pinned ? [pinned] : []) : picked, list = region ? UaeMap.REGION[region].areas : [], found = people().length;
@@ -160,17 +164,18 @@ ${pin ? '<div><button type="button" class="link" data-a="locate" style="padding:
   chat: () => `<div class="ch"><button type="button" data-a="leave" class="back" style="margin:0 -8px" aria-label="Back">‹</button><div class="pic" id="pic"></div><div class="g" style="flex:1"><h3 id="nm"></h3><div class="t" id="tm"></div></div>${view === 'room' ? '' : '<button type="button" data-a="more" aria-label="Safety options" style="width:40px;font-size:22px;padding:0">⋮</button>'}</div>${view === 'room' ? '' : '<div class="acts" id="acts"></div>'}<div id="msgs" aria-live="polite"></div><div class="ops" id="ops"></div><form class="cmp" data-f="send"><input class="field" id="msg" maxlength="1000" placeholder="Message" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="btn">Send</button></form>`,
   room: () => V.chat(),
   over: () => { const c = chat(); return `<div class="pad" style="text-align:center;justify-content:center"><div class="big">${pane(1, c.level, pic(c.other))}</div><h2>Your chat with ${esc(nameOf(c.other))} has ended</h2><p>You'll stay connected only if you both say yes. A no is never shown.</p>${btn('keep:1', 'Keep talking')}${btn('keep:0', 'Leave it here', 'alt')}<button type="button" class="link bad" data-a="more">Report or block</button></div>`; },
-  you: () => `<form class="pad" data-f="me"><div class="row">${safePhoto(pic(S.me)) ? `<img class="pho" id="pho" src="${pic(S.me)}" alt="Your photo">` : `<div class="pho" id="pho" style="overflow:hidden">${pane(1)}</div>`}<div class="g"><h2>${esc(S.me.alias)}</h2><p>${esc(S.me.gender)}, ${esc(S.me.age)}</p></div></div>
+  you: () => `<form class="pad" data-f="me"><div class="row">${safePhoto(pic(S.me)) ? `<img class="pho" id="pho" src="${pic(S.me)}" alt="Your photo">` : `<div class="pho" id="pho" style="overflow:hidden">${pane(1)}</div>`}<div class="g"><h2>${esc(S.me.alias)}</h2><p>${esc(S.me.gender)}, ${esc(S.me.age)}</p>${seal(S.me)}</div></div>
 <label class="btn alt" for="m-photo" style="text-align:center">${S.me.photo_v ? 'Change photo' : 'Add a photo'}</label><input type="file" id="m-photo" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"><p class="s">Others see your photo only after you both agree to share photos.</p>
-${field('m-int', 'Interests', `required maxlength="120" value="${esc(S.me.interests)}"`)}${field('m-first', 'First name', `required maxlength="40" value="${esc(S.me.first)}"`)}${field('m-full', 'Full name', `required maxlength="80" value="${esc(S.me.full)}"`)}
-<div class="row"><span class="g"><b id="ls">Same gender only</b><br><span class="s">Hides you and them from each other. Uses the gender people chose, which isn't checked.</span></span><button type="button" class="sw" role="switch" aria-checked="${S.me.same_only}" aria-labelledby="ls" data-a="same"></button></div>
+${field('m-int', 'Interests', `required maxlength="120" value="${esc(S.me.interests)}"`)}${S.me.checked ? details(S.me) : field('m-first', 'First name', `required maxlength="40" value="${esc(S.me.first)}"`) + field('m-full', 'Full name', `required maxlength="80" value="${esc(S.me.full)}"`) + `<div class="card" style="display:grid;gap:12px"><div><h3>Check your ID</h3><p class="s">Takes your name, gender and age range from your national ID, then locks them.${S.me.host ? ' Once yours passes, everyone else will need to do it too.' : ''}</p></div>${btn('idcheck', 'Scan my ID')}</div>`}
+<div class="row"><span class="g"><b id="ls">Same gender only</b><br><span class="s">Hides you and them from each other. ${S.need_id ? 'Uses the gender on people\'s IDs.' : 'Uses the gender people chose, which may not be checked.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${S.me.same_only}" aria-labelledby="ls" data-a="same"></button></div>
 <p class="err" id="err" role="alert"></p><button class="btn">Save</button>
-<span class="lab">Appearance</span><div class="seg">${[['', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button type="button" data-a="theme:${k}" aria-pressed="${theme === k}">${t}</button>`).join('')}</div>
-${S.me.host ? btn('host', 'Invites and members', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${btn('signout', 'Sign out', 'alt')}<button type="button" class="link bad" data-a="askdelete">Delete my account</button></form>`,
+${bio ? `<div class="row"><span class="g"><b id="lk">Fingerprint or face unlock</b><br><span class="s">${Lock.on(S.me.id) ? 'Halo locks when you leave it for 5 minutes.' : 'Skip typing your password on this phone.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${Lock.on(S.me.id)}" aria-labelledby="lk" data-a="bio"></button></div>` : ''}<span class="lab">Appearance</span><div class="seg">${[['', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button type="button" data-a="theme:${k}" aria-pressed="${theme === k}">${t}</button>`).join('')}</div>
+${S.me.host ? btn('host', 'Invites and members', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${Lock.on(S.me.id) ? btn('lock', 'Lock Halo', 'alt') : ''}${btn(Lock.on(S.me.id) ? 'asksignout' : 'signout', 'Sign out', 'alt')}<button type="button" class="link bad" data-a="askdelete">Delete my account</button></form>`,
   host: () => `<div class="pad">${back('go:you')}<h2>Invites and members</h2><p>Codes last 14 days. Give them only to people you know.</p><div class="seg"><button type="button" data-a="invite:1">New code for 1</button><button type="button" data-a="invite:5">For 5</button><button type="button" data-a="invite:10">For 10</button></div>
 ${H.invites.length ? `<div class="card list">${H.invites.map(i => `<div><div class="row"><span class="g code">${esc(i.code)}</span><span class="s">${plural(i.uses_left, 'use', 'uses')} left</span></div><button type="button" class="link" data-a="copy:${esc(i.code)}">Copy invite</button><button type="button" class="link bad" data-a="uninvite:${esc(i.code)}">Cancel</button></div>`).join('')}</div>` : ''}
-${H.reports.length ? `<h3>Reports</h3><div class="card list">${H.reports.map(r => `<div><b>${esc(r.who)}</b><p>${esc(r.reason)}</p>${r.recent.map(m => `<p class="s">${m.them ? esc(r.who) : 'Reporter'}: ${esc(m.body)}</p>`).join('')}<button type="button" class="link bad" data-a="askremove:${esc(r.who_id)}:${esc(r.who)}">Remove ${esc(r.who)}</button><button type="button" class="link" data-a="closereport:${r.id}">Close report</button></div>`).join('')}</div>` : ''}
-<h3>${plural(H.members.filter(m => !m.removed).length, 'member', 'members')}</h3><div class="card list">${H.members.map(m => `<div class="row"><span class="g"><b>${esc(m.alias)}</b><br><span class="s">${m.host ? 'Host' : m.removed ? 'Removed' : 'Joined ' + new Date(m.joined).toLocaleDateString()}</span></span>${m.host || m.removed ? '' : `<button type="button" class="link bad" data-a="askremove:${esc(m.id)}:${esc(m.alias)}">Remove</button>`}</div>`).join('')}</div></div>`
+${H.reports.length ? `<h3>Reports</h3><div class="card list">${H.reports.map(r => `<div><b>${esc(r.who)}</b><p>${esc(r.reason)}</p>${r.recent.length ? '<p class="s">Sent from the reporter\'s phone:</p>' : ''}${r.recent.map(m => `<p class="s">${m.them ? esc(r.who) : 'Reporter'}: ${esc(m.body)}</p>`).join('')}<button type="button" class="link bad" data-a="askremove:${esc(r.who_id)}:${esc(r.who)}">Remove ${esc(r.who)}</button><button type="button" class="link" data-a="closereport:${r.id}">Close report</button></div>`).join('')}</div>` : ''}
+<div class="row"><span class="g"><b id="li">Require the ID check</b><br><span class="s">${S.me.checked ? 'Nobody can join, switch their light on or wave until they pass.' : 'Pass it yourself first, under You. This then switches on by itself.'}</span></span><button type="button" class="sw" role="switch" aria-checked="${!!H.need_id}" aria-labelledby="li" data-a="needid"></button></div>
+<h3>${plural(H.members.filter(m => !m.removed).length, 'member', 'members')}</h3><div class="card list">${H.members.map(m => `<div class="row"><span class="g"><b>${esc(m.alias)}</b><br><span class="s">${m.host ? 'Host' : m.removed ? 'Removed' : 'Joined ' + new Date(m.joined).toLocaleDateString()}${m.removed ? '' : m.checked ? '. ID checked' : '. ID not checked'}</span></span>${m.host || m.removed ? '' : `<button type="button" class="link bad" data-a="askremove:${esc(m.id)}:${esc(m.alias)}">Remove</button>`}</div>`).join('')}</div></div>`
 };
 let H = { invites: [], members: [], reports: [] };
 const account = (f, title, go, auto, hint) => `<form class="pad" data-f="${f}"><div class="row">${back('go:welcome')}<img src="icons/mark.svg" alt="" style="width:44px;margin-left:auto"></div><h2>${title}</h2>${field('a-email', 'Email', 'type="email" required autocomplete="username" inputmode="email"')}${field('a-pass', 'Password', `type="password" required minlength="8" autocomplete="${auto}"`, hint)}<p class="err" id="err" role="alert"></p><div class="end"><button class="btn">${go}</button></div></form>`;
@@ -187,7 +192,7 @@ function draw() {
   if (view === 'chat' || view === 'room') { chatHead(); bubbles(); }
   if (view === 'map') drawMap();
   if (at) { const e = [...document.querySelectorAll('[data-a]')].find(e => e.dataset.a === at); if (e) e.focus({ preventScroll: true }); } else if (!same) v.focus({ preventScroll: true });
-  bar(); tick();
+  bar(); tick(); guard();
 }
 const drawMap = () => { const b = $('#map'); if (b) UaeMap.draw(b, { region, chosen: mapMode === 'pin' ? new Set(pinned ? [pinned] : []) : picked, counts: counts(), pin: mapMode === 'pin' }); };
 function tabs() {
@@ -198,7 +203,7 @@ function tabs() {
   document.title = n + w ? `(${n + w}) Halo` : 'Halo';
 }
 // What a screen depends on, so a refresh redraws only when something visible changed.
-const key = () => !S || !S.member ? view : JSON.stringify(view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, [...picked], notified()] : view === 'chats' ? S.chats : view === 'map' ? [counts(), mapMode] : view);
+const key = () => !S || !S.member ? view : JSON.stringify(view === 'mood' ? [S.need_id && !S.me.checked] : view === 'near' ? [S.live, S.room > 0 ? Math.min(S.room, 3) : 0, [...picked], notified()] : view === 'chats' ? S.chats : view === 'map' ? [counts(), mapMode] : view);
 function bar() {
   const list = S && S.member && view !== 'load' ? S.incoming.filter(w => Date.parse(w.until) > now()) : [], id = list.map(w => w.wave).join();
   const b = $('#bar'); if (b.dataset.id === id) return; b.dataset.id = id;
@@ -208,8 +213,8 @@ function bar() {
 let toastTimer;
 function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 4200); }
 let last;
-function sheet(h) { if ($('#sheet').hidden) last = document.activeElement; $('#view').inert = $('#tabs').inert = true; $('#sheet').innerHTML = `<div class="sh" role="dialog" aria-modal="true" tabindex="-1">${h}</div>`; $('#sheet').hidden = false; $('.sh').focus({ preventScroll: true }); }
-function close() { if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; if (last && last.isConnected) last.focus({ preventScroll: true }); }
+function sheet(h) { if ($('#sheet').hidden) last = document.activeElement; $('#view').inert = $('#tabs').inert = true; $('#sheet').innerHTML = `<div class="sh" role="dialog" aria-modal="true" tabindex="-1">${h}</div>`; $('#sheet').hidden = false; $('.sh').focus({ preventScroll: true }); guard(); }
+function close() { if ($('#sheet').hidden) return; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; $('#view').inert = $('#tabs').inert = false; guard(); if (last && last.isConnected) last.focus({ preventScroll: true }); }
 function go(v) { close(); if (S && S.member && v === 'near' && !S.me.live_until) v = 'mood'; if (v !== 'chat' && v !== 'over') chatId = null; view = v; draw(); }
 
 // ---------- Chat
@@ -233,10 +238,18 @@ function bubbles() {
   const b = $('#msgs'); if (!b) return;
   const low = b.scrollHeight - b.scrollTop - b.clientHeight < 80 || !b.childElementCount;
   const intro = view === 'room' ? 'Everyone with their light on can read this. Messages disappear after 24 hours.' : chat() && chat().ends_at ? 'You have 15 minutes.' + (chat().level ? '' : ' Neither of you can see who the other is.') : '';
-  b.innerHTML = (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map(m => m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(m.body)}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}`).join('') + pending.map(p => `<div class="m me wait">${esc(p)}</div>`).join('');
+  // Messages from before encryption stay above the label, and anything unlocked after it is called out.
+  const first = view === 'chat' ? msgs.findIndex(m => m.sealed || m.kind === 'lost') : -2, old = view === 'chat' && msgs.some((m, i) => m.kind === 'text' && !m.sealed && (first < 0 || i < first));
+  const label = `<div class="m sys">🔒 ${old ? 'From here on, messages are' : 'Messages are'} end-to-end encrypted. Only the two of you can read them.</div>`;
+  b.innerHTML = (view === 'chat' ? old ? '<div class="m sys">These first messages were sent before encryption.</div>' : label : '') + (intro ? `<div class="m sys">${intro}</div>` : '') + msgs.map((m, i) => (old && i === first ? label : '') + (m.kind === 'lost' ? '<div class="m sys">This message can\'t be opened. One of you has changed your password since.</div>' : m.kind === 'sys' ? (line(m) ? `<div class="m sys">${esc(line(m))}</div>` : '') : `<div class="m ${m.mine ? 'me' : ''}">${m.alias && !m.mine ? `<div class="who">${esc(m.alias)}</div>` : ''}${esc(clean(m.body))}</div>${!m.mine && view === 'chat' && risky(m.body) ? '<div class="m warn"><b>Slow down for a second</b>That mentions money, a link, contact details or another app. Scams often start this way. You can say no, or report from the ⋮ menu.</div>' : ''}${view === 'chat' && first >= 0 && i > first && !m.sealed ? '<div class="m warn"><b>This message wasn\'t encrypted</b>Don\'t rely on it being private.</div>' : ''}`)).join('') + (old && first < 0 ? label : '') + pending.map(p => `<div class="m me wait">${esc(clean(p))}</div>`).join('');
   if (low) b.scrollTop = b.scrollHeight;
   $('#ops').innerHTML = view === 'room' || msgs.some(m => m.mine && m.kind === 'text') || pending.length ? '' : OPEN.map((o, i) => `<button type="button" data-a="open:${i}">${o}</button>`).join('');
 }
+// Opens encrypted messages. The sender's identity is part of the seal, so a swapped message won't open.
+const readable = (list, id) => Promise.all(list.map(async m => {
+  const c = S.chats && S.chats.find(x => x.id === id); if (!id || !c || m.kind !== 'text' || !m.body.startsWith('e1:')) return m;
+  try { return { ...m, sealed: true, body: await Secret.open(id, m.mine ? S.me.id : c.other.id, c.other.pub, m.body) }; } catch { return { ...m, kind: 'lost', body: '' }; }
+}));
 let fetching = null, refetch = false;
 // If something new arrives while a fetch is under way, it fetches once more, so no message waits for the next refresh.
 function pull() {
@@ -247,7 +260,7 @@ function pull() {
       const v = view, id = chatId; if (v !== 'chat' && v !== 'room') return;
       const got = v === 'room' ? await Server.call('room_messages', { p_after: lastId }) : await Server.call('chat_messages', { p_chat: id, p_after: lastId });
       if (view !== v || chatId !== id) { refetch = true; continue; }
-      const fresh = got.filter(m => m.id > lastId);
+      const fresh = await readable(got.filter(m => m.id > lastId), id); if (view !== v || chatId !== id) { refetch = true; continue; }
       if (fresh.length) { msgs = msgs.concat(fresh); lastId = fresh[fresh.length - 1].id; }
       const c = chat(); if (c) c.unread = 0;
       if (fresh.length || !$('#msgs').childElementCount) bubbles();
@@ -257,11 +270,16 @@ function pull() {
 }
 function openChat(id) { chatId = id; msgs = []; lastId = 0; pending = []; const c = chat(); if (!c) return go('chats'); go(c.over ? 'over' : 'chat'); if (!c.over) pull().catch(oops); }
 let sending = Promise.resolve();
+async function sealed(id, words) {
+  const c = S.chats.find(x => x.id === id); if (!c) throw { code: 'no_chat' }; if (!c.other.pub) throw { code: 'no_pub' };
+  return Server.call('send_message', { p_chat: id, p_body: await Secret.seal(id, S.me.id, c.other.pub, words) });
+}
 function send(text) {
   text = text.trim(); if (!text) return;
+  if (clean(text) !== text) { toast('Keep it kind. Halo hides abusive words.'); }
   const v = view, id = chatId; pending.push(text); bubbles(); $('#msgs').scrollTop = 1e9;
   sending = sending.then(async () => {
-    try { await (v === 'room' ? Server.call('room_send', { p_body: text }) : Server.call('send_message', { p_chat: id, p_body: text })); }
+    try { await (v === 'room' ? Server.call('room_send', { p_body: text }) : sealed(id, text)); }
     catch (e) { if (view === v && chatId === id) { const i = $('#msg'); if (i && !i.value) i.value = text; } oops(e); }
     finally { const at = pending.indexOf(text); if (view === v && chatId === id && at >= 0) { pending.splice(at, 1); await pull().catch(() => {}); bubbles(); } }
   });
@@ -270,14 +288,16 @@ function send(text) {
 // ---------- Keeping up with the server
 let running = null, rerun = false;
 function sync() {
+  if (locked) return Promise.resolve();
   if (running) { rerun = true; return running; }
   running = (async () => {
     do {
       rerun = false;
-      const before = S, s = await Server.call('halo_state', { p_visible: !document.hidden });
-      if (!Server.signedIn) return;
+      const before = S, who = Server.id, s = await Server.call('halo_state', { p_visible: !document.hidden });
+      if (!Server.signedIn || Server.id !== who || locked) return;
       skew = s.now ? Date.parse(s.now) - Date.now() : skew; S = s;
-      if (!s.member) { const v = s.removed ? 'removed' : 'join'; if (view !== v) { close(); chatId = null; view = v; draw(); } continue; }
+      if (s.member && s.me.pub !== Secret.pub) { Server.signOut(); toast('Sign in again to open your encrypted chats.'); return; }
+      if (!s.member) { const v = s.removed ? 'removed' : 'join', changed = before && before.need_id !== s.need_id && !idv; if (view !== v || changed) { close(); chatId = null; view = v; draw(); } continue; }
       if (!Server.connected) Server.live(true);
       react(before && before.member ? before : null);
       pics();
@@ -288,7 +308,11 @@ function sync() {
 function react(before) {
   if (!prepared) prepared = prepare();
   const fresh = S.chats.find(c => c.ends_at && !c.over && before && !before.chats.some(b => b.id === c.id));
-  if (['load', 'offline', 'join', 'removed', 'welcome', 'signin', 'signup'].includes(view)) { go(S.me.live_until ? 'near' : 'mood'); return; }
+  if (['load', 'offline', 'join', 'removed', 'welcome', 'signin', 'signup'].includes(view)) {
+    go(S.me.live_until ? 'near' : 'mood');
+    if (offer && bio && !Lock.on(S.me.id)) sheet(`<h2>Skip the password next time?</h2><p>Unlock Halo with your fingerprint, face or screen lock. Your phone does the checking, and your password is never saved.</p>${btn('bio', 'Turn it on')}${btn('close', 'Not now', 'alt')}`);
+    offer = false; return;
+  }
   if (fresh && view !== 'chat') { openChat(fresh.id); toast(fresh.other.alias + ' is here. Say hello.'); return; }
   if (fresh) toast(fresh.other.alias + ' started a chat with you.');
   if (view === 'chat' || view === 'over') {
@@ -302,7 +326,7 @@ function react(before) {
     chatHead(); pull().catch(() => {});
   } else if ((view === 'near' || (view === 'map' && mapMode === 'find')) && !S.me.live_until) { go('mood'); toast(SAY.not_live); return; }
   else if (view === 'mood' && S.me.live_until) { go('near'); return; }
-  else if (['near', 'chats', 'map'].includes(view) && drawn !== key()) draw();
+  else if (['near', 'chats', 'map', 'mood'].includes(view) && drawn !== key()) draw();
   if (before) for (const c of S.chats) { const b = before.chats.find(x => x.id === c.id); if (b && b.over && !c.ends_at) toast(nameOf(c.other) + ' said yes too. You can keep talking.'); }
   const o = before && before.outgoing.filter(w => !S.outgoing.some(x => x.wave === w.wave) && Date.parse(w.until) <= now() + 1500 && !S.chats.some(c => c.other.id === w.to && !c.over))[0];
   if (o) toast(`Your wave to ${o.alias} faded.`);
@@ -326,11 +350,13 @@ setInterval(() => {
   const gap = Server.connected ? 20000 : ['chat', 'room', 'near'].includes(view) ? 3000 : 8000;
   if (Date.now() - lastSync > gap) { lastSync = Date.now(); sync().catch(() => {}); }
 }, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Server.signedIn) { lastSync = Date.now(); sync().catch(() => {}); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) away = Date.now(); else if (away && Date.now() - away > 3e5 && S && S.member && Lock.on(S.me.id) && !$('#idc')) { A.lock(); A.unlock(); }
+  if (!document.hidden && Server.signedIn) { lastSync = Date.now(); sync().catch(() => {}); } });
 addEventListener('online', () => Server.signedIn && sync().catch(() => {}));
 addEventListener('resize', () => { if (view === 'map') drawMap(); const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; });
 Server.onPing = () => { lastSync = Date.now(); sync().catch(() => {}); };
-Server.onOut = () => { S = null; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
+Server.onOut = () => { S = null; busy = false; locked = false; Lock.off(); idv = null; form = {}; prepared = null; for (const k in PICS) delete PICS[k]; chatId = null; msgs = []; pending = []; close(); view = 'welcome'; draw(); };
 
 // ---------- Taps
 // Runs one server action at a time, then refreshes.
@@ -340,7 +366,7 @@ async function act(name, args, done) {
   catch (e) { oops(e); } finally { busy = false; }
 }
 const PLACE = () => new Promise(r => { if (!navigator.geolocation) return r(null); navigator.geolocation.getCurrentPosition(p => r(p.coords), () => r(null), { maximumAge: 6e5, timeout: 10000 }); });
-const save = (same = S.me.same_only) => ({ p_interests: $('#m-int').value, p_first: $('#m-first').value, p_full: $('#m-full').value, p_same_only: same });
+const save = (same = S.me.same_only) => ({ p_interests: $('#m-int').value, p_first: S.me.checked ? S.me.first : $('#m-first').value, p_full: S.me.checked ? S.me.full : $('#m-full').value, p_same_only: same });
 const A = {
   go, close,
   retry: () => start(),
@@ -361,10 +387,34 @@ const A = {
     if (!a) return toast(at ? 'You don\'t seem to be near any area on this map. Pick one yourself.' : 'Your phone didn\'t share a location. Pick an area yourself.');
     pinned = a.id; region = a.region; draw();
   },
+  async bio() {
+    if (Lock.on(S.me.id)) { Lock.off(); draw(); return toast('Fingerprint or face unlock is off.'); }
+    close(); try { await Lock.enable(S.me.id, S.me.alias); toast('Done. Next time, unlock with your fingerprint or face.'); } catch { toast('That didn\'t work. You can turn it on later, under You.'); } draw();
+  },
+  lock() { close(); locked = true; view = 'locked'; S = null; chatId = null; msgs = []; pending = []; Server.live(false); $('#bar').innerHTML = ''; $('#bar').dataset.id = ''; draw(); },
+  async unlock() {
+    if (busy) return; busy = true; let yes = false; try { yes = await Lock.ask(); } catch {} finally { busy = false; }
+    if (!locked) return; if (!yes) return toast('Not recognised. Try again, or use your password.'); locked = false; begin();
+  },
+  asksignout: () => sheet(`<h2>Sign out of this phone?</h2><p>You'll need your email and password to get back in. To keep others out, locking is enough.</p>${btn('lock', 'Lock instead')}${btn('signout', 'Sign out', 'alt')}${btn('close', 'Cancel', 'alt')}`),
+  async idcheck() {
+    for (const k of ['j-code', 'j-alias', 'j-int']) if ($('#' + k)) form[k] = $('#' + k).value; if ($('#j-adult')) form.adult = $('#j-adult').checked;
+    if (idv && S.member) return A.saveid();
+    const got = await IdCheck.run(); if (!got || !S) return;
+    if (!S.member) { idv = got; draw(); for (const k of ['j-code', 'j-alias', 'j-int']) if (form[k]) $('#' + k).value = form[k]; $('#j-adult').checked = !!form.adult; return; }
+    idv = got; A.saveid();
+  },
+  async saveid() {
+    const d = idv; if (!d) return; close();
+    try { await Server.call('id_checked', { p_gender: d.gender, p_age: d.age, p_first: d.first, p_full: d.full }); }
+    catch (e) { if (e.code !== 'already_checked') return sheet(`<h2>Your ID passed, but it wasn't saved</h2><p>${esc(say(e))} You don't need to scan again.</p>${btn('saveid', 'Save again')}${btn('close', 'Later', 'alt')}`); }
+    idv = null; await sync().catch(() => {}); draw(); toast(S && S.me.host ? 'Your ID is checked. Everyone else will now need to do it too.' : 'Your ID is checked.');
+  },
+  async needid() { try { await Server.call('host_need_id', { p_on: !H.need_id }); await sync(); await A.host(); toast(H.need_id ? 'The ID check is required.' : 'The ID check is optional.'); } catch (e) { oops(e); } },
   dark: () => act('go_dark', {}, () => toast('Your light is off. Nobody can see you.')),
   peek(id) {
     const p = S.live.find(x => x.id === id); if (!p) return; const out = S.outgoing.find(w => w.to === id);
-    sheet(`<div class="big">${pane(1)}</div><h2>${esc(p.alias)}</h2><p>${esc(p.gender)}, ${esc(p.age)}${areaName(p.area) ? '<br>' + esc(areaName(p.area)) : ''}</p>${p.away ? '<p class="s">Not in Halo right now. They\'ll get a notification if you wave.</p>' : ''}${p.note ? `<p style="font-size:19px">“${esc(p.note)}”</p>` : ''}<p class="s">${p.mood === S.me.mood ? 'Same mood as you: ' : 'Mood: '}${MOOD[p.mood]}. Details are what they've told Halo.</p>${out ? btn('waiting:' + id, 'Waiting for an answer') : btn('wave:' + id, 'Wave at ' + esc(p.alias))}${btn('close', 'Not now', 'alt')}`);
+    sheet(`<div class="big">${pane(1)}</div><h2>${esc(p.alias)}</h2><p>${esc(p.gender)}, ${esc(p.age)}${areaName(p.area) ? '<br>' + esc(areaName(p.area)) : ''}</p>${seal(p)}${p.away ? '<p class="s">Not in Halo right now. They\'ll get a notification if you wave.</p>' : ''}${p.note ? `<p style="font-size:19px">“${esc(clean(p.note))}”</p>` : ''}<p class="s">${p.mood === S.me.mood ? 'Same mood as you: ' : 'Mood: '}${MOOD[p.mood]}. ${p.checked ? 'Their gender and age range come from their ID.' : 'Their details haven\'t been checked.'}</p>${out ? btn('waiting:' + id, 'Waiting for an answer') : btn('wave:' + id, 'Wave at ' + esc(p.alias))}${btn('close', 'Not now', 'alt')}`);
   },
   wave: id => act('wave', { p_to: id }, () => { if (S.outgoing.some(w => w.to === id)) A.waiting(id); }),
   waiting(id) { const w = S.outgoing.find(x => x.to === id); if (!w) return close(); sheet(`<div id="ws" data-to="${esc(id)}" class="big">${pane(1)}</div><h2>Waving at ${esc(w.alias)}</h2><p>The chat opens if they wave back.${notified() ? ' You can lock your phone, and we\'ll tell you.' : ''} If not, your wave fades in <b id="wt"></b>.</p>${btn('close', 'Keep looking around')}${btn('unwave:' + esc(w.wave), 'Cancel wave', 'alt')}`); tick(); },
@@ -381,13 +431,15 @@ const A = {
   end() { const id = chatId; close(); act('leave_chat', { p_chat: id }, () => { if (view === 'chat' || view === 'over') go('chats'); }); },
   more() {
     const c = chat(), n = esc(nameOf(c.other));
-    sheet(`<h2>Safety options</h2><p>Blocking hides you from each other for good and deletes this chat. They aren't told.</p>${['Asked for money', 'Harassment or threats', 'Not who they say they are', 'Something else'].map(r => btn('block:' + r, 'Report: ' + r, 'alt')).join('')}<p class="s">A report shows the last 20 messages to your host.</p>${btn('block:', 'Just block ' + n, 'alt')}${!c.ends_at ? btn('end', 'Leave and delete this chat', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${btn('close', 'Back')}`);
+    sheet(`<h2>Safety options</h2><p>Blocking hides you from each other for good and deletes this chat. They aren't told.</p>${['Asked for money', 'Harassment or threats', 'Not who they say they are', 'Something else'].map(r => btn('block:' + r, 'Report: ' + r, 'alt')).join('')}<p class="s">A report sends the last 20 messages from your phone to your host. Otherwise, your host can't read this chat.</p>${btn('block:', 'Just block ' + n, 'alt')}${!c.ends_at ? btn('end', 'Leave and delete this chat', 'alt') : ''}${c.other.pub ? btn('code', 'Compare security codes', 'alt') : ''}${btn('support', 'I need more support', 'alt')}${btn('close', 'Back')}`);
   },
-  block(r) { const id = chatId; close(); act('block_person', { p_chat: id, p_reason: r || null }, () => { go('chats'); toast(r ? 'Blocked, and reported to your host.' : 'Blocked.'); }); },
+  async code() { const c = chat(); sheet(`<h2>Security code</h2><p>Compare this with ${esc(nameOf(c.other))}, in person or on a call. If both phones show the same numbers, nobody is in between.</p><p class="code" style="font-size:22px">${await Secret.code(Secret.pub, c.other.pub)}</p>${btn('close', 'Done')}`); },
+  async block(r) { const id = chatId; close(); let recent = []; if (r) try { recent = (await readable(await Server.call('chat_messages', { p_chat: id, p_after: 0 }), id)).filter(m => m.kind === 'text').slice(-20).map(m => ({ them: !m.mine, body: m.body })); } catch (e) { return oops(e); }
+    act('block_person', { p_chat: id, p_reason: r || null, p_recent: recent }, () => { go('chats'); toast(r ? 'Blocked, and reported to your host.' : 'Blocked.'); }); },
   reveal() {
     const c = chat(); if (!c) return close(); const o = c.other, n = esc(nameOf(o)), mine = [S.me.interests, S.me.first, S.me.photo_v ? 'Your photo' : 'No photo added yet', S.me.full], theirs = [o.interests, o.first, 'Now visible', o.full];
     const act = i => i < c.level ? '<span class="tag">Shared</span>' : i > c.level ? '<span class="s">Later</span>' : c.my_offer > c.level ? '<span class="s">Waiting for them</span>' : i === 2 && !S.me.photo_v ? btn('go:you', 'Add photo') : btn('offer', c.their_offer > c.level ? 'Share too' : 'Offer');
-    sheet(`<div class="big" id="rs" style="width:120px">${pane(1, c.level, pic(o))}</div><h2>Raise the blind together</h2><p>Each detail shows only when you both agree. Once shared, it can't be taken back, and they could screenshot it. Nobody has checked ${n}'s details.</p><div class="list">${STEP.map((s, i) => `<div class="step"><div class="g"><b>${s}</b><br><span class="s">${i < c.level ? 'Theirs: ' + esc(theirs[i]) : 'You\'d share: ' + esc(mine[i])}</span></div>${act(i)}</div>`).join('')}</div>${btn('close', 'Back to chat', 'alt')}`);
+    sheet(`<div class="big" id="rs" style="width:120px">${pane(1, c.level, pic(o))}</div><h2>Raise the blind together</h2><p>Each detail shows only when you both agree. Once shared, it can't be taken back. Halo can't fully block screenshots, so share only what you're comfortable with.</p><p class="s">${o.checked ? n + '\'s name, gender and age range come from their ID.' : 'Nobody has checked ' + n + '\'s details.'}</p><div class="list">${STEP.map((s, i) => `<div class="step"><div class="g"><b>${s}</b><br><span class="s">${i < c.level ? 'Theirs: ' + esc(theirs[i]) : 'You\'d share: ' + esc(mine[i])}</span></div>${act(i)}</div>`).join('')}</div>${btn('close', 'Back to chat', 'alt')}`);
   },
   offer: () => act('offer_reveal', { p_chat: chatId }, () => { if ($('#rs')) A.reveal(); }),
   friend() {
@@ -402,7 +454,7 @@ const A = {
   same() { if (S.me.gender === 'Other') return toast('This filter works only for the Woman and Man options.'); act('update_me', save(!S.me.same_only), draw); },
   theme(t) { theme = t; try { localStorage.setItem('halo-theme', t); } catch {} paint(); document.querySelectorAll('[data-a^="theme:"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === 'theme:' + t)); },
   support: () => sheet(`<h2>You deserve more than a chat</h2><p>People on Halo are good company, but they aren't counsellors. A trained listener can help with the heavier things.</p><p><a href="https://findahelpline.com" target="_blank" rel="noopener" style="color:inherit;font-weight:700">findahelpline.com</a> lists free, confidential lines by country.</p><p><b>If you're in danger now, call your local emergency number.</b></p>${btn('close', 'Close')}`),
-  signout: async () => { await notifyOff(); Server.signOut(); },
+  signout: async () => { Lock.cancel(); await notifyOff(); Server.signOut(); },
   askdelete: () => sheet(`<h2>Delete your account?</h2><p>This erases your details, photo, chats and friends straight away. It can't be undone.</p>${btn('delete', 'Delete my account')}${btn('close', 'Keep it', 'alt')}`),
   async delete() { try { const x = sub; await Server.call('delete_me'); sub = null; if (x) x.unsubscribe().catch(() => {}); Server.forget(); toast('Your account is deleted.'); } catch (e) { oops(e); } },
   async host() { try { H = await Server.call('host_view'); view = 'host'; draw(); } catch (e) { oops(e); } },
@@ -414,12 +466,15 @@ const A = {
   async closereport(id) { try { await Server.call('host_close_report', { p_id: +id }); await A.host(); } catch (e) { oops(e); } }
 };
 const F = {
-  signup: async () => { await Server.signUp($('#a-email').value.trim(), $('#a-pass').value); await sync(); },
-  signin: async () => { await Server.signIn($('#a-email').value.trim(), $('#a-pass').value); await sync(); },
+  signup: async () => { await Server.signUp($('#a-email').value.trim(), $('#a-pass').value); offer = true; await sync(); },
+  signin: async () => { await Server.signIn($('#a-email').value.trim(), $('#a-pass').value); offer = true; await sync(); },
   async join() {
-    if (!$('#j-gender').value) throw { text: 'Choose a gender option.' };
+    const d = idv || { gender: ($('#j-gender') || {}).value, age: ($('#j-age') || {}).value, first: ($('#j-first') || {}).value, full: ($('#j-full') || {}).value };
+    if (!idv && S.need_id) throw { text: 'Scan your ID first.' };
+    if (!d.gender) throw { text: 'Choose a gender option.' };
     if (!$('#j-adult').checked) throw { text: 'Halo is for people 18 and over. Tick the box to confirm.' };
-    await Server.call('join_halo', { p_code: $('#j-code').value, p_alias: $('#j-alias').value, p_gender: $('#j-gender').value, p_age: $('#j-age').value, p_interests: $('#j-int').value, p_first: $('#j-first').value, p_full: $('#j-full').value, p_adult: true });
+    await Server.call('join_halo', { p_code: $('#j-code').value, p_alias: $('#j-alias').value, p_gender: d.gender, p_age: d.age, p_interests: $('#j-int').value, p_first: d.first, p_full: d.full, p_adult: true, p_checked: !!idv });
+    idv = null; form = {};
     if (location.hash) history.replaceState(null, '', location.pathname);
     await sync();
   },
@@ -453,10 +508,31 @@ document.addEventListener('keydown', e => {
   const f = [...document.querySelectorAll('.sh button:not(:disabled),.sh a')], d = document.activeElement;
   if (e.shiftKey ? d === f[0] || d === $('.sh') : d === f[f.length - 1]) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
 });
+// ---------- Making copies harder, for everyone except the host. A web page can't block screenshots, so each one carries the viewer's alias.
+const guarded = () => !!(S && S.member && !S.me.host);
+function guard() {
+  const on = guarded(), w = $('#wm'); document.body.classList.toggle('guard', on);
+  w.hidden = !(on && (['chat', 'room', 'over', 'chats'].includes(view) || $('.sh .big')));
+  if (w.hidden) return; const d = new Date(now()), t = S.me.alias + ' ' + d.toLocaleDateString('en-GB') + ' ' + d.toTimeString().slice(0, 5); if (w.dataset.t === t) return; w.dataset.t = t;
+  w.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="250" height="130"><text x="125" y="70" text-anchor="middle" transform="rotate(-20 125 65)" font-family="sans-serif" font-size="14" font-weight="700" fill="#7a72a0">${esc(t)}</text></svg>`).replace(/'/g, '%27')}")`;
+}
+const veil = on => { $('#veil').hidden = !(on && guarded() && !$('#idc')); };
+addEventListener('blur', () => veil(true)); addEventListener('focus', () => veil(false)); addEventListener('pagehide', () => veil(true)); addEventListener('pageshow', () => veil(false));
+document.addEventListener('visibilitychange', () => veil(document.hidden)); addEventListener('pointerdown', () => veil(false), true);
+for (const k of ['copy', 'cut', 'contextmenu', 'dragstart']) document.addEventListener(k, e => { if (guarded() && !(e.target.closest && e.target.closest('input,select,textarea'))) e.preventDefault(); });
+addEventListener('keyup', e => { if (e.key === 'PrintScreen' && guarded()) { navigator.clipboard && navigator.clipboard.writeText('').catch(() => {}); toast('Please don\'t screenshot people\'s chats.'); } });
+setInterval(() => { if (guarded() && !$('#wm').hidden) guard(); }, 20000);
+
 async function start() {
   if (!Server.ready) { view = 'nowhere'; return draw(); }
-  if (!Server.signedIn) { view = invite() ? 'signup' : 'welcome'; return draw(); }
+  if (!Server.signedIn) { Lock.can().then(x => { bio = x; }); view = invite() ? 'signup' : 'welcome'; return draw(); }
+  bio = await Lock.can();
+  if (Lock.on(Server.id)) { locked = true; view = 'locked'; draw(); return A.unlock(); }
+  return begin();
+}
+async function begin() {
   view = 'load'; draw();
+  if (!await Secret.load(Server.id)) { Server.signOut(); view = 'signin'; draw(); toast('Sign in once more to turn on encrypted chats.'); return; }
   try { await sync(); } catch (e) { if (Server.signedIn) { view = 'offline'; draw(); } }
 }
 start();
